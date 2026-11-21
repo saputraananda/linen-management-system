@@ -439,6 +439,9 @@ export const createTransaction = async (req, res) => {
   const connection = await ikmPool.getConnection();
   let oldSigs = null, savedSigs = null;
   let prevKotorFingerprints = null;
+  // Status komersil baris lama (per linen+ruangan) dipertahankan saat disimpan ulang, supaya perubahan
+  // master is_commercial di tengah formulir tidak membuat stok kotor dikembalikan tanpa dipotong lagi
+  const prevCommercial = new Map();
   try {
     await connection.beginTransaction();
 
@@ -480,6 +483,9 @@ export const createTransaction = async (req, res) => {
         message: "Nama Petugas RS wajib diisi untuk simpan permanen."
       });
     }
+
+    // Kunci formulir induk di awal: simpanan bersamaan (banyak valet / admin) dijalankan bergiliran
+    if (id) await connection.query('SELECT id FROM tr_linen_transaction WHERE id = ? FOR UPDATE', [id]);
 
     // Log stok ruangan: potret Terpakai/Dirty semua linen-ruangan yang tersentuh (isian lama + baru) sebelum diubah
     const [prevPairs] = id
@@ -545,6 +551,9 @@ export const createTransaction = async (req, res) => {
       );
       // Isi kotor per ruangan sebelum disimpan ulang (untuk mereset TTD unit yang angkanya berubah)
       prevKotorFingerprints = roomFingerprints(prevDetails, 'qty_kotor');
+      for (const prev of prevDetails) {
+        prevCommercial.set(`${prev.hospital_linen_id}|${prev.room_id ?? ''}`, Number(prev.is_commercial) === 1 ? 1 : 0);
+      }
       for (const prev of prevDetails) {
         if (scope && !scope.has(prev.room_id)) continue; // ruangan di luar lingkup simpan tidak disentuh
         if (!prev.room_id || !(prev.qty_kotor > 0)) continue;
@@ -660,7 +669,8 @@ export const createTransaction = async (req, res) => {
     for (const item of details) {
       // Simpan per ruangan: isian ruangan lain dari perangkat ini (bisa sudah basi) diabaikan
       if (scope && !scope.has(item.roomId || null)) continue;
-      const isCommercial = commercialIds.has(Number(item.hospitalLinenId)) ? 1 : 0;
+      const prevFlag = prevCommercial.get(`${item.hospitalLinenId}|${item.roomId || ''}`);
+      const isCommercial = prevFlag !== undefined ? prevFlag : (commercialIds.has(Number(item.hospitalLinenId)) ? 1 : 0);
       await connection.query(
         `INSERT INTO tr_linen_transaction_detail
          (transaction_id, hospital_linen_id, room_id, qty_kotor, qty_bersih, notes, is_commercial)
@@ -798,6 +808,8 @@ export const updateTransactionDelivery = async (req, res) => {
     await connection.beginTransaction();
 
     const { id } = req.params;
+    // Kunci formulir induk di awal: simpanan bersamaan dijalankan bergiliran
+    await connection.query('SELECT id FROM tr_linen_transaction WHERE id = ? FOR UPDATE', [id]);
     const {
       deliveryDate,
       userDelivery,

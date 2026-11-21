@@ -108,7 +108,8 @@ const usedByKurangKirim = async (conn, detailIds) => {
  * Ukuran P × L dan catatan yang sudah diisi di formulir komersil dipertahankan.
  */
 export const syncKomersilChild = async (conn, parentId, { syncBersih = false } = {}) => {
-  const [[parent]] = await conn.query('SELECT * FROM tr_linen_transaction WHERE id = ?', [parentId]);
+  // Kunci induk + baca anak terbaru (locking read) supaya dua simpanan tidak sama-sama membuat anak
+  const [[parent]] = await conn.query('SELECT * FROM tr_linen_transaction WHERE id = ? FOR UPDATE', [parentId]);
   if (!parent) return null;
 
   const [groups] = await conn.query(
@@ -125,7 +126,7 @@ export const syncKomersilChild = async (conn, parentId, { syncBersih = false } =
      HAVING kotor > 0`, [parentId]);
 
   let [[child]] = await conn.query(
-    'SELECT * FROM tr_komersil_linen_transaction WHERE parent_transaction_id = ?', [parentId]);
+    'SELECT * FROM tr_komersil_linen_transaction WHERE parent_transaction_id = ? FOR UPDATE', [parentId]);
 
   if (!groups.length) {
     if (!child) return null;
@@ -171,7 +172,7 @@ export const syncKomersilChild = async (conn, parentId, { syncBersih = false } =
   }
 
   const [existing] = await conn.query(
-    'SELECT * FROM tr_komersil_linen_transaction_detail WHERE transaction_id = ? ORDER BY id', [child.id]);
+    'SELECT * FROM tr_komersil_linen_transaction_detail WHERE transaction_id = ? ORDER BY id FOR UPDATE', [child.id]);
   const byKey = new Map();
   for (const row of existing) {
     const k = keyOf(row.hospital_linen_id, row.room_id);

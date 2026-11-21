@@ -403,7 +403,7 @@ export const updateTransactionDetail = async (req, res) => {
 
     // 1. Fetch transaction header and verify ownership
     const [transactions] = await connection.query(
-      `SELECT * FROM tr_linen_transaction WHERE id = ? AND hospital_id = ?`,
+      `SELECT * FROM tr_linen_transaction WHERE id = ? AND hospital_id = ? FOR UPDATE`,
       [id, hospitalId]
     );
 
@@ -505,7 +505,7 @@ export const deleteTransactionDetail = async (req, res) => {
 
     // 1. Fetch transaction header and verify ownership
     const [transactions] = await connection.query(
-      `SELECT * FROM tr_linen_transaction WHERE id = ? AND hospital_id = ?`,
+      `SELECT * FROM tr_linen_transaction WHERE id = ? AND hospital_id = ? FOR UPDATE`,
       [id, hospitalId]
     );
 
