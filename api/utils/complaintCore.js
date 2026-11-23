@@ -186,12 +186,15 @@ const validateDate = (s) => {
   return d.getTime() <= Date.now() + 36 * 3600 * 1000; // toleransi zona waktu, tidak boleh tanggal masa depan
 };
 
+// Tanggal hari ini dalam WIB (UTC+7), tidak bergantung zona waktu server (prod berjalan di UTC)
+const todayWIB = () => new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
 // Validasi + ambil kategori linen dari master (kategori tidak dipercaya dari klien)
 const validate = async (hospitalId, f) => {
   if (!f.reporter) return { error: 'Nama pelapor wajib diisi' };
   if (!f.type) return { error: 'Jenis komplain wajib diisi' };
   if (!f.roomId) return { error: 'Unit / ruangan wajib dipilih' };
-  if (!f.date) f.date = new Date().toISOString().slice(0, 10);
+  if (!f.date) f.date = todayWIB();
   if (!validateDate(f.date)) return { error: 'Tanggal pengajuan tidak valid' };
 
   const [room] = await ikmPool.query('SELECT id FROM mst_rooms_rs WHERE id = ? AND hospital_id = ?', [f.roomId, hospitalId]);
@@ -329,7 +332,7 @@ const saveFile = (f, complaintId, itemId, seq) => {
 const nextNumber = async (hospitalId) => {
   const [[h]] = await ikmPool.query('SELECT hospital_id AS code FROM mst_hospital WHERE id = ?', [hospitalId]);
   const code = String(h?.code || `H${hospitalId}`).replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-  const prefix = `CMP-${code}-${new Date().getFullYear()}-`;
+  const prefix = `CMP-${code}-${todayWIB().slice(0, 4)}-`;
   const [[row]] = await ikmPool.query(
     `SELECT COALESCE(MAX(CAST(SUBSTRING_INDEX(complaint_number, '-', -1) AS UNSIGNED)), 0) + 1 AS n
        FROM tr_complaint WHERE complaint_number LIKE ?`, [`${prefix}%`]);

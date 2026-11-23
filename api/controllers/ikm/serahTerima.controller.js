@@ -18,13 +18,26 @@ const toTitleCase = (str) => {
     .join(' ');
 };
 
-const formatMySQLDateTime = (dateStr) => {
-  if (!dateStr) return null;
+/**
+ * Ubah nilai tanggal ke teks DATETIME MySQL dalam WIB (UTC+7), TIDAK bergantung zona waktu server
+ * (server prod berjalan di UTC; dulu memakai getHours() server sehingga waktu tersimpan 7 jam lebih awal).
+ * - Teks tanpa zona waktu ("YYYY-MM-DD HH:mm[:ss]" / "YYYY-MM-DDTHH:mm") = jam WIB dari formulir → dipakai apa adanya.
+ * - Date / teks ber-zona (ISO dengan Z atau +hh:mm) → dikonversi ke WIB.
+ */
+const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
+const formatMySQLDateTime = (value) => {
+  if (value === null || value === undefined || value === '') return null;
   try {
-    const d = new Date(dateStr);
+    if (typeof value === 'string') {
+      const s = value.trim();
+      const m = s.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(:\d{2})?(\.\d+)?$/);
+      if (m) return `${m[1]} ${m[2]}${m[3] || ':00'}`;
+    }
+    const d = value instanceof Date ? value : new Date(value);
     if (isNaN(d.getTime())) return null;
+    const w = new Date(d.getTime() + WIB_OFFSET_MS);
     const pad = (n) => n.toString().padStart(2, '0');
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    return `${w.getUTCFullYear()}-${pad(w.getUTCMonth() + 1)}-${pad(w.getUTCDate())} ${pad(w.getUTCHours())}:${pad(w.getUTCMinutes())}:${pad(w.getUTCSeconds())}`;
   } catch (e) {
     return null;
   }
@@ -535,7 +548,7 @@ export const createTransaction = async (req, res) => {
             userPickup,
             hospitalStaffPickup ? toTitleCase(hospitalStaffPickup) : null,
             hospitalAssistantPickup ? toTitleCase(hospitalAssistantPickup) : null,
-            pickupDate,
+            formatMySQLDateTime(pickupDate),
             notes || null,
             total_kg_valet,
             scope ? null : is_express,
@@ -604,11 +617,9 @@ export const createTransaction = async (req, res) => {
       }
 
       // Generate form number: {hospitalCode}-{ddmmyy}-{001} (sequential per hospital+day)
-      const d = new Date(pickupDate);
-      const yyyy = d.getFullYear();
+      // Tanggal di nomor formulir = tanggal pickup WIB (tidak bergantung zona waktu server)
+      const [yyyy, mm, dd] = (formatMySQLDateTime(pickupDate) || '').slice(0, 10).split('-');
       const yy = String(yyyy).slice(-2);
-      const mm = String(d.getMonth() + 1).padStart(2, '0');
-      const dd = String(d.getDate()).padStart(2, '0');
       const ddmmyy = `${dd}${mm}${yy}`;
 
       // Get the hospital_id code from mst_hospital
@@ -624,7 +635,7 @@ export const createTransaction = async (req, res) => {
       const [sameDay] = await connection.query(
         `SELECT form_number FROM tr_linen_transaction
          WHERE form_number LIKE ? OR (hospital_id = ? AND DATE(pickup_date) = DATE(?))`,
-        [`${prefix}%`, hospitalId, pickupDate]
+        [`${prefix}%`, hospitalId, formatMySQLDateTime(pickupDate)]
       );
       const maxSeq = sameDay.reduce((m, r) => {
         const s = String(r.form_number || '');
