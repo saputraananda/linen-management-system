@@ -21,6 +21,22 @@ const toTitleCase = (str) => {
     .join(' ');
 };
 
+// Waktu lokal perangkat untuk input datetime-local (YYYY-MM-DDTHH:mm)
+const nowLocalInput = () => {
+  const d = new Date();
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+
+// 'YYYY-MM-DD HH:mm:ss' (WIB dari server) → '01 Des 2026 10:49'
+const formatDraftTime = (str) => {
+  if (!str) return '';
+  const m = String(str).match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);
+  if (!m) return str;
+  const bulan = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  return `${m[3]} ${bulan[parseInt(m[2]) - 1]} ${m[1]} ${m[4]}:${m[5]}`;
+};
+
 // Naming logic priority helper
 const getLinenDisplayName = (item) => {
   if (item.hospital_linen_name && item.hospital_linen_name.trim() !== '') {
@@ -267,6 +283,10 @@ export default function KurangKirimLinen() {
   const [deliveriesMap, setDeliveriesMap] = useState({}); // { hospitalLinenId: { qtyDelivered, notes } }
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  // Draft (simpan sementara sebelum TTD)
+  const [draftInfo, setDraftInfo] = useState(null); // { saved_at, saved_by_name }
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [draftMsg, setDraftMsg] = useState('');
 
   // Selected SJ View Modal
   const [viewingSj, setViewingSj] = useState(null);
@@ -508,18 +528,46 @@ export default function KurangKirimLinen() {
     setDeliveriesMap({});
     setProcessTab('form');
     setErrorMsg('');
+    setDraftInfo(null);
+    setDraftMsg('');
+    setDeliveryDate(nowLocalInput());
+    setValetId(localStorage.getItem('employeeId') || '');
+    setValetName(localStorage.getItem('fullName') || localStorage.getItem('username') || 'Valet');
     try {
       const token = localStorage.getItem('token');
       const { data } = await axios.get(`/api/ikm/kurang-kirim-linen/transaction/${tx.id}/details`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       if (data?.success) {
-        setShortageDetails(data.data.details || []);
+        const details = data.data.details || [];
+        setShortageDetails(details);
         // Initialize deliveries mapping
         const initMap = {};
-        (data.data.details || []).forEach(item => {
+        details.forEach(item => {
           initMap[item.id] = { qtyDelivered: '', notes: '' };
         });
+
+        // Pulihkan draft (dicocokkan per linen + ruangan, dibatasi sisa kurang kirim terbaru)
+        const draft = data.data.draft;
+        if (draft?.payload) {
+          const p = draft.payload;
+          (p.items || []).forEach(it => {
+            const match = details.find(d =>
+              d.hospital_linen_id === it.hospitalLinenId &&
+              (d.room_id || null) === (it.roomId || null)
+            );
+            if (!match) return;
+            const qty = Math.min(parseInt(match.remaining_shortage) || 0, parseInt(it.qtyDelivered) || 0);
+            initMap[match.id] = { qtyDelivered: qty > 0 ? qty : '', notes: it.notes || '' };
+          });
+          if (p.vehicleNumber) setVehicleNumber(p.vehicleNumber);
+          if (p.hospitalStaff) setHospitalStaff(p.hospitalStaff);
+          if (p.valetId) {
+            setValetId(p.valetId);
+            if (p.valetName) setValetName(p.valetName);
+          }
+          setDraftInfo({ saved_at: draft.saved_at, saved_by_name: draft.saved_by_name });
+        }
         setDeliveriesMap(initMap);
       }
     } catch (err) {
@@ -587,6 +635,72 @@ export default function KurangKirimLinen() {
         }
       };
     });
+  };
+
+  // Simpan draft (tanpa TTD) — belum mengubah data kurang kirim
+  const handleSaveDraft = async () => {
+    if (!selectedTx) return;
+    setErrorMsg('');
+    setDraftMsg('');
+    const items = [];
+    Object.entries(deliveriesMap).forEach(([detailId, val]) => {
+      const qty = parseInt(val?.qtyDelivered) || 0;
+      const notes = (val?.notes || '').trim();
+      if (qty <= 0 && !notes) return;
+      const item = shortageDetails.find(d => d.id === parseInt(detailId));
+      if (!item) return;
+      items.push({
+        hospitalLinenId: item.hospital_linen_id,
+        roomId: item.room_id || null,
+        qtyDelivered: qty,
+        notes
+      });
+    });
+
+    setSavingDraft(true);
+    try {
+      const token = localStorage.getItem('token');
+      const { data } = await axios.put(`/api/ikm/kurang-kirim-linen/transaction/${selectedTx.id}/draft`, {
+        valetId: valetId ? parseInt(valetId) : null,
+        valetName,
+        vehicleNumber,
+        hospitalStaff,
+        items
+      }, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (data?.success) {
+        setDraftInfo({ saved_at: data.data?.saved_at, saved_by_name: data.data?.saved_by_name });
+        setDraftMsg('Draft tersimpan. Lanjutkan TTD kapan saja dari daftar Sisa Kurang Kirim.');
+      }
+    } catch (err) {
+      console.error("Error saving shortage draft:", err);
+      setErrorMsg(err.response?.data?.message || "Gagal menyimpan draft.");
+    } finally {
+      setSavingDraft(false);
+    }
+  };
+
+  const handleDeleteDraft = async () => {
+    if (!selectedTx || !draftInfo) return;
+    if (!window.confirm('Hapus draft pengiriman ini? Isian jumlah kirim akan dikosongkan.')) return;
+    setErrorMsg('');
+    setDraftMsg('');
+    try {
+      const token = localStorage.getItem('token');
+      await axios.delete(`/api/ikm/kurang-kirim-linen/transaction/${selectedTx.id}/draft`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      setDraftInfo(null);
+      setHospitalStaff('');
+      setVehicleNumber('');
+      const resetMap = {};
+      shortageDetails.forEach(item => { resetMap[item.id] = { qtyDelivered: '', notes: '' }; });
+      setDeliveriesMap(resetMap);
+    } catch (err) {
+      console.error("Error deleting shortage draft:", err);
+      setErrorMsg(err.response?.data?.message || "Gagal menghapus draft.");
+    }
   };
 
   // Submit delivery
@@ -912,6 +1026,23 @@ export default function KurangKirimLinen() {
                 </div>
               ) : (
                 <form onSubmit={handleSubmitDelivery} className="p-6 space-y-6">
+                  {(draftInfo || draftMsg) && (
+                    <div className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
+                      <Clock className="h-4 w-4 shrink-0 mt-0.5 text-amber-500" />
+                      <div className="flex-1">
+                        {draftInfo && (
+                          <p className="font-semibold">
+                            Draft tersimpan{draftInfo.saved_by_name ? ` oleh ${toTitleCase(draftInfo.saved_by_name)}` : ''}
+                            {draftInfo.saved_at ? ` · ${formatDraftTime(draftInfo.saved_at)}` : ''}
+                          </p>
+                        )}
+                        <p className="text-amber-700/90 mt-0.5">
+                          {draftMsg || 'Belum menjadi Surat Jalan. Lengkapi tanda tangan lalu tekan "Kirim & Simpan".'}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
                   {processTab === 'form' ? (
                     // TAB: FORM UPDATE
                     <div className="space-y-6">
@@ -1441,7 +1572,27 @@ export default function KurangKirimLinen() {
                       Batal
                     </button>
 
-                    <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-center justify-end gap-3">
+                      {draftInfo && (
+                        <button
+                          type="button"
+                          onClick={handleDeleteDraft}
+                          disabled={savingDraft || submitting}
+                          className="px-4 py-2.5 text-rose-600 hover:bg-rose-50 active:scale-95 font-bold text-xs rounded-xl transition flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                        >
+                          <X className="h-4 w-4" />
+                          Hapus Draft
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleSaveDraft}
+                        disabled={savingDraft || submitting}
+                        className="px-4 py-2.5 bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 active:scale-95 font-bold text-xs rounded-xl transition flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                      >
+                        {savingDraft ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Clock className="h-4 w-4" />}
+                        {savingDraft ? 'Menyimpan...' : 'Simpan Draft'}
+                      </button>
                       {processTab === 'sj' && (
                         <button
                           type="button"
@@ -1454,7 +1605,7 @@ export default function KurangKirimLinen() {
                       )}
                       <button
                         type="submit"
-                        disabled={submitting}
+                        disabled={submitting || savingDraft}
                         className="px-5 py-2.5 bg-[#126776] text-white hover:bg-[#0f5460] active:scale-95 font-bold text-xs rounded-xl transition flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                       >
                         {submitting ? (
@@ -1563,9 +1714,16 @@ export default function KurangKirimLinen() {
                           <div className="space-y-3">
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-xs font-black text-slate-800 bg-slate-100 px-3 py-1.5 rounded-xl">{tx.form_number}</span>
-                              <span className="text-[10px] font-bold text-rose-500 bg-rose-50 border border-rose-100 px-2.5 py-1 rounded-lg">
-                                Shortage
-                              </span>
+                              <div className="flex items-center gap-1.5">
+                                {tx.draft_saved_at && (
+                                  <span className="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg">
+                                    Draft
+                                  </span>
+                                )}
+                                <span className="text-[10px] font-bold text-rose-500 bg-rose-50 border border-rose-100 px-2.5 py-1 rounded-lg">
+                                  Shortage
+                                </span>
+                              </div>
                             </div>
 
                             {(tx.total_kg_valet != null || Number(tx.is_express) === 1) && (
@@ -1592,6 +1750,15 @@ export default function KurangKirimLinen() {
                                 <User className="h-4 w-4 text-slate-400" />
                                 <span>Petugas: {tx.user_pickup_name}</span>
                               </div>
+                              {tx.draft_saved_at && (
+                                <div className="flex items-center gap-2 text-[11px] font-semibold text-amber-700">
+                                  <Clock className="h-4 w-4 text-amber-500" />
+                                  <span>
+                                    Draft {formatDraftTime(tx.draft_saved_at)}
+                                    {tx.draft_saved_by ? ` · ${toTitleCase(tx.draft_saved_by)}` : ''}
+                                  </span>
+                                </div>
+                              )}
                             </div>
                           </div>
 
@@ -1613,7 +1780,7 @@ export default function KurangKirimLinen() {
                             className="w-full py-2.5 bg-[#126776] text-white hover:bg-[#0f5460] font-bold text-xs rounded-xl active:scale-[0.98] transition flex items-center justify-center gap-1.5 cursor-pointer"
                           >
                             <Truck className="h-4 w-4" />
-                            Proses Pengiriman
+                            {tx.draft_saved_at ? 'Lanjutkan Draft' : 'Proses Pengiriman'}
                           </button>
                         </div>
                       ))}

@@ -12,6 +12,37 @@ const toTitleCase = (str) => {
         .join(' ');
 };
 
+// ───────────── Draft pengiriman kurang kirim (simpan sementara sebelum TTD) ─────────────
+// Satu draft per formulir. Draft TIDAK mengubah qty_bersih; baru berlaku saat Surat Jalan diterbitkan.
+const ensureKurangKirimDraftSchema = async () => {
+    try {
+        await ikmPool.query(`
+      CREATE TABLE IF NOT EXISTS tr_kurang_kirim_draft (
+        id bigint unsigned NOT NULL AUTO_INCREMENT,
+        transaction_id bigint unsigned NOT NULL,
+        payload json NOT NULL,
+        saved_by_id int unsigned DEFAULT NULL,
+        saved_by_name varchar(255) DEFAULT NULL,
+        saved_at datetime NOT NULL,
+        PRIMARY KEY (id),
+        UNIQUE KEY uk_kk_draft_tx (transaction_id),
+        CONSTRAINT fk_kk_draft_transaction FOREIGN KEY (transaction_id) REFERENCES tr_linen_transaction (id) ON DELETE CASCADE
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`);
+    } catch (e) {
+        console.error('ensureKurangKirimDraftSchema:', e.message);
+    }
+};
+ensureKurangKirimDraftSchema();
+
+// Waktu sekarang dalam WIB (server prod berjalan di UTC)
+const nowWIB = () => new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 19).replace('T', ' ');
+
+const parseDraftPayload = (raw) => {
+    if (!raw) return null;
+    if (typeof raw === 'object') return raw;
+    try { return JSON.parse(raw); } catch { return null; }
+};
+
 /** Never expose admin kg weighing to LMS clients */
 const stripAdminKg = (row) => {
     if (!row || typeof row !== 'object') return row;
@@ -49,9 +80,12 @@ export const getShortageTransactions = async (req, res) => {
           FROM tr_linen_transaction_detail td
           WHERE td.transaction_id = t.id 
             AND td.qty_kotor > COALESCE(td.qty_bersih, 0) AND td.is_commercial = 0
-        ) AS total_shortage_qty
+        ) AS total_shortage_qty,
+        DATE_FORMAT(dr.saved_at, '%Y-%m-%d %H:%i:%s') AS draft_saved_at,
+        dr.saved_by_name AS draft_saved_by
       FROM tr_linen_transaction t
       INNER JOIN mst_hospital h ON t.hospital_id = h.id
+      LEFT JOIN tr_kurang_kirim_draft dr ON dr.transaction_id = t.id
       WHERE t.hospital_id = ? AND t.status = 'SELESAI'
       HAVING shortage_items_count > 0
       ORDER BY t.pickup_date DESC, t.id DESC
@@ -157,11 +191,21 @@ export const getShortageTransactionDetails = async (req, res) => {
             };
         }).filter(item => item.remaining_shortage > 0);
 
+        const [draftRows] = await ikmPool.query(
+            `SELECT payload, saved_by_id, saved_by_name, DATE_FORMAT(saved_at, '%Y-%m-%d %H:%i:%s') AS saved_at
+               FROM tr_kurang_kirim_draft WHERE transaction_id = ?`,
+            [id]
+        );
+        const draft = draftRows.length
+            ? { ...draftRows[0], payload: parseDraftPayload(draftRows[0].payload) }
+            : null;
+
         return res.status(200).json({
             success: true,
             data: {
                 transaction,
-                details: filteredDetails
+                details: filteredDetails,
+                draft
             }
         });
     } catch (error) {
@@ -333,6 +377,9 @@ export const createShortageDelivery = async (req, res) => {
             ]
         );
 
+        // Draft formulir ini sudah tidak diperlukan setelah Surat Jalan terbit
+        await connection.query(`DELETE FROM tr_kurang_kirim_draft WHERE transaction_id = ?`, [transactionId]);
+
         await connection.commit();
 
         const hospitalId = oldHeader.hospital_id;
@@ -365,6 +412,86 @@ export const createShortageDelivery = async (req, res) => {
         });
     } finally {
         connection.release();
+    }
+};
+
+/**
+ * Simpan draft pengiriman kurang kirim (tanpa TTD). Upsert satu draft per formulir.
+ */
+export const saveShortageDraft = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { valetId, valetName, vehicleNumber, hospitalStaff, items } = req.body || {};
+
+        const [txRows] = await ikmPool.query(
+            `SELECT id, status FROM tr_linen_transaction WHERE id = ?`, [id]
+        );
+        if (!txRows.length) {
+            return res.status(404).json({ success: false, message: "Transaksi tidak ditemukan" });
+        }
+        if (txRows[0].status !== 'SELESAI') {
+            return res.status(400).json({ success: false, message: "Draft kurang kirim hanya untuk formulir yang sudah selesai" });
+        }
+
+        const cleanItems = (Array.isArray(items) ? items : [])
+            .map(it => ({
+                hospitalLinenId: parseInt(it.hospitalLinenId) || null,
+                roomId: it.roomId ? parseInt(it.roomId) : null,
+                qtyDelivered: Math.max(0, parseInt(it.qtyDelivered) || 0),
+                notes: (it.notes || '').toString().slice(0, 500)
+            }))
+            .filter(it => it.hospitalLinenId && (it.qtyDelivered > 0 || it.notes.trim() !== ''));
+
+        const payload = {
+            valetId: valetId ? parseInt(valetId) : null,
+            valetName: valetName || null,
+            vehicleNumber: vehicleNumber || '',
+            hospitalStaff: hospitalStaff || '',
+            items: cleanItems
+        };
+
+        const savedById = req.user?.id || null;
+        const savedByName = req.user?.fullName || req.user?.username || null;
+        const savedAt = nowWIB();
+
+        await ikmPool.query(
+            `INSERT INTO tr_kurang_kirim_draft (transaction_id, payload, saved_by_id, saved_by_name, saved_at)
+             VALUES (?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE payload = VALUES(payload), saved_by_id = VALUES(saved_by_id),
+               saved_by_name = VALUES(saved_by_name), saved_at = VALUES(saved_at)`,
+            [id, JSON.stringify(payload), savedById, savedByName, savedAt]
+        );
+
+        return res.status(200).json({
+            success: true,
+            message: "Draft kurang kirim tersimpan",
+            data: { saved_at: savedAt, saved_by_name: savedByName }
+        });
+    } catch (error) {
+        console.error("Error saving shortage draft:", error);
+        return res.status(500).json({
+            success: false,
+            message: "Gagal menyimpan draft kurang kirim",
+            error: error.message
+        });
+    }
+};
+
+/**
+ * Hapus draft pengiriman kurang kirim
+ */
+export const deleteShortageDraft = async (req, res) => {
+    try {
+        const { id } = req.params;
+        await ikmPool.query(`DELETE FROM tr_kurang_kirim_draft WHERE transaction_id = ?`, [id]);
+        return res.status(200).json({ success: true, message: "Draft dihapus" });
+    } catch (error) {
+        console.error("Error deleting shortage draft:", error);
+        return res.status(500).json({
+            success: false,
+            message: "Gagal menghapus draft",
+            error: error.message
+        });
     }
 };
 
