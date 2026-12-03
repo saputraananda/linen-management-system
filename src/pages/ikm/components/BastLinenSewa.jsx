@@ -4,6 +4,7 @@ import axios from 'axios';
 import { Calendar, ChevronDown, Clock, Download, Eye, Info, PlusCircle, RefreshCw, Search, Trash2 } from 'lucide-react';
 import exportBastLinenSewa, { renderBastHtml } from '../utils/exportBastLinenSewa';
 import kopSuratIkm from '../../../assets/images/kop_surat_ikm.png';
+import PrintNotaSerahTerima from './PrintNotaSerahTerima';
 import Pagination from '../../../components/Pagination';
 import usePaging from '../../../utils/usePaging';
 
@@ -437,6 +438,36 @@ export default function BastLinenSewa() {
     }
   };
 
+  // Nota thermal BAST: gabungan semua unit per jenis linen, kolom Kirim / Tarik
+  const getBastPrintData = (bast) => {
+    const grouped = new Map();
+    (bast.details || []).forEach((d) => {
+      const kirim = Number(d.qty_pengiriman) || 0;
+      const tarik = Number(d.qty_penarikan) || 0;
+      if (!kirim && !tarik) return;
+      const key = String(d.hospital_linen_id || d.linen_name || '');
+      const g = grouped.get(key) || {
+        name: String(d.hospital_linen_name || '').trim() || String(d.master_linen_name || '').trim() || String(d.linen_name || 'Linen'),
+        kotor: 0,
+        bersih: null,
+      };
+      g.kotor += kirim;
+      if (tarik) g.bersih = (g.bersih || 0) + tarik;
+      grouped.set(key, g);
+    });
+    return {
+      title: 'LINEN SEWA',
+      columns: ['KIRIM', 'TARIK'],
+      dateLabel: 'TANGGAL',
+      emptyCell: '-',
+      formNumber: bast.bast_number || null,
+      roomName: String(bast.room_name || '').trim() || null,
+      date: bast.bast_date,
+      hospitalName: bast.hospital_name,
+      items: [...grouped.values()].sort((a, b) => a.name.localeCompare(b.name, 'id')),
+    };
+  };
+
   const startEdit = async (id) => {
     try {
       const { data } = await axios.get(`/api/ikm/bast-linen-sewa/${id}`, { headers: authHeaders() });
@@ -695,6 +726,7 @@ export default function BastLinenSewa() {
             <p className="mt-1 text-xs font-medium text-white/80">{fullDate(viewRow.bast_date)} · {viewRow.hospital_name}</p>
           </div>
           <div className="flex gap-2">
+            <PrintNotaSerahTerima variant="onDark" getData={() => getBastPrintData(viewRow)} />
             <button type="button" onClick={() => downloadBast(viewRow.id)} className="rounded-xl bg-white/15 px-4 py-2 text-xs font-semibold text-white hover:bg-white/25">Unduh</button>
             <button type="button" onClick={() => startEdit(viewRow.id)} className="rounded-xl bg-white px-4 py-2 text-xs font-semibold text-[#126776] hover:bg-slate-50">{isBastFullySigned(viewRow) ? 'Ubah (TTD ulang)' : 'Ubah'}</button>
           </div>

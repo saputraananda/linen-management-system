@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { socket } from '../../../utils/socket';
 import KomersilChildForm from './KomersilChildForm';
+import PrintNotaSerahTerima from './PrintNotaSerahTerima';
 
 // Utility to convert string to Title Case
 const toTitleCase = (str) => {
@@ -919,6 +920,42 @@ export default function SerahTerimaKomersil() {
     emp.employee_name.toLowerCase().includes(editSearchEmployeeQuery.toLowerCase())
   );
 
+  // ── Data cetak nota thermal komersil (tanpa filter ruangan; baris linen yang sama digabung) ──
+  const komersilPrintItems = (rows, getBersih) => {
+    const grouped = new Map();
+    rows.forEach(row => {
+      if (!row.hospitalLinenId) return;
+      const master = linensList.find(l => l.id === row.hospitalLinenId)
+        || editingTransaction?.details?.find(d => d.hospital_linen_id === row.hospitalLinenId);
+      const g = grouped.get(row.hospitalLinenId) || { name: master ? getLinenDisplayName(master) : '-', kotor: 0, bersih: null };
+      g.kotor += parseInt(row.qtyKotor) || 0;
+      const b = getBersih(row);
+      if (b !== '' && b !== null && b !== undefined) g.bersih = (g.bersih || 0) + (parseInt(b) || 0);
+      grouped.set(row.hospitalLinenId, g);
+    });
+    return [...grouped.values()].filter(it => it.kotor > 0 || (it.bersih || 0) > 0);
+  };
+
+  const getPickupPrintData = () => ({
+    title: 'LINEN KOMERSIL',
+    hideRoom: true,
+    formNumber: temporaryTxId
+      ? transactions.find(t => String(t.id) === String(temporaryTxId))?.form_number || null
+      : null,
+    date: pickupDate,
+    hospitalName,
+    items: komersilPrintItems(komersilRows, () => null)
+  });
+
+  const getDeliveryPrintData = () => ({
+    title: 'LINEN KOMERSIL',
+    hideRoom: true,
+    formNumber: editingTransaction?.transaction?.form_number || null,
+    date: editingTransaction?.transaction?.pickup_date,
+    hospitalName,
+    items: komersilPrintItems(editDetails, row => row.qtyBersih)
+  });
+
   const filteredKomersilRows = komersilRows.filter(row => {
     if (!linenSearch.trim()) return true;
     const masterObj = linensList.find(l => l.id === row.hospitalLinenId);
@@ -1373,6 +1410,7 @@ export default function SerahTerimaKomersil() {
                   <div className="border border-slate-150 rounded-2xl overflow-hidden shadow-sm">
                     {/* Header bar above linen table with Search & Tambah Item button */}
                     <div className="p-3.5 border-b border-slate-100 bg-slate-50/70 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+                      <div className="flex flex-1 gap-2">
                       <div className="relative flex-1">
                         <Search className="absolute inset-y-0 left-3 my-auto h-3.5 w-3.5 text-slate-400" />
                         <input
@@ -1389,6 +1427,8 @@ export default function SerahTerimaKomersil() {
                             className="absolute inset-y-0 right-3 my-auto text-slate-400 hover:text-slate-600 text-base leading-none cursor-pointer"
                           >✕</button>
                         )}
+                      </div>
+                      <PrintNotaSerahTerima getData={getPickupPrintData} disabled={loadingLinens} />
                       </div>
 
                       <button
@@ -1831,6 +1871,7 @@ export default function SerahTerimaKomersil() {
                   <div className="border border-slate-150 rounded-2xl overflow-hidden shadow-sm">
                     {/* Search bar above bersih linen table */}
                     <div className="p-3.5 border-b border-slate-100 bg-slate-50/70 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+                      <div className="flex flex-1 gap-2">
                       <div className="relative flex-1">
                         <Search className="absolute inset-y-0 left-3 my-auto h-3.5 w-3.5 text-slate-400" />
                         <input
@@ -1847,6 +1888,8 @@ export default function SerahTerimaKomersil() {
                             className="absolute inset-y-0 right-3 my-auto text-slate-400 hover:text-slate-600 text-base leading-none cursor-pointer"
                           >✕</button>
                         )}
+                      </div>
+                      <PrintNotaSerahTerima getData={getDeliveryPrintData} />
                       </div>
 
                       {isEditable && (

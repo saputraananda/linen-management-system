@@ -8,6 +8,7 @@ import {
   Scale, Zap
 } from 'lucide-react';
 import RoomStatusSelect from './RoomStatusSelect';
+import PrintNotaSerahTerima from './PrintNotaSerahTerima';
 import OwnershipBadge from '../../../components/OwnershipBadge';
 import ConfirmDialog from '../../../components/ConfirmDialog';
 import Pagination from '../../../components/Pagination';
@@ -1782,6 +1783,54 @@ export default function SerahTerima() {
     }
   }
 
+  // ── Data cetak nota thermal: ikut filter ruangan (Semua Ruangan = gabungan per jenis linen), abaikan pencarian ──
+  const printRoomName = () => (selectedRoomId
+    ? (uniqueRooms.find(r => String(r.id) === String(selectedRoomId))?.name || null)
+    : null);
+
+  const getPickupPrintData = () => {
+    const roomId = selectedRoomId ? parseInt(selectedRoomId) : null;
+    const items = linensList
+      .filter(l => !roomId || roomLinensList.some(rl => rl.hospital_linen_id === l.id && rl.room_id === roomId))
+      .map(l => {
+        const q = kotorQuantities[l.id];
+        let kotor = 0;
+        if (q && typeof q === 'object') kotor = roomId ? (parseInt(q[selectedRoomId]) || 0) : sumQty(q);
+        else if (!roomId) kotor = parseInt(q) || 0;
+        return { name: getLinenDisplayName(l), kotor, bersih: null };
+      })
+      .filter(it => it.kotor > 0);
+    // Formulir baru yang belum tersimpan belum punya nomor → baris No. Formulir tidak dicetak
+    const formNumber = temporaryTxId
+      ? transactions.find(t => String(t.id) === String(temporaryTxId))?.form_number || null
+      : null;
+    return { formNumber, roomName: printRoomName(), date: pickupDate, hospitalName, items };
+  };
+
+  const getDeliveryPrintData = () => {
+    if (!editingTransaction) return { roomName: null, date: null, hospitalName, items: [] };
+    const roomId = selectedRoomId ? parseInt(selectedRoomId) : null;
+    const grouped = new Map();
+    editingTransaction.details
+      .filter(d => !roomId || d.room_id === roomId)
+      .forEach(d => {
+        const g = grouped.get(d.hospital_linen_id) || { name: getLinenDisplayName(d), kotor: 0, bersih: null };
+        const k = editKotorQuantities[d.id] !== undefined ? editKotorQuantities[d.id] : d.qty_kotor;
+        g.kotor += parseInt(k) || 0;
+        const b = bersihQuantities[d.id] !== undefined ? bersihQuantities[d.id] : d.qty_bersih;
+        if (b !== '' && b !== null && b !== undefined) g.bersih = (g.bersih || 0) + (parseInt(b) || 0);
+        grouped.set(d.hospital_linen_id, g);
+      });
+    const items = [...grouped.values()].filter(it => it.kotor > 0 || (it.bersih || 0) > 0);
+    return {
+      formNumber: editingTransaction.transaction?.form_number || null,
+      roomName: printRoomName(),
+      date: editingTransaction.transaction?.pickup_date,
+      hospitalName,
+      items
+    };
+  };
+
   // Ringkasan TTD unit per ruangan (dipakai di tampilan "Semua Ruangan")
   const renderUnitSignSummary = (state, stage, pendingNames) => {
     const rooms = (state?.rooms || []).filter(r => r.required);
@@ -2526,7 +2575,8 @@ export default function SerahTerima() {
                   {/* Room Selector */}
                   <RoomStatusSelect value={selectedRoomId} onChange={setSelectedRoomId} rooms={uniqueRooms} roomStatus={pickupRoomStatus} />
 
-                  {/* Search bar */}
+                  {/* Search bar + tombol cetak nota (satu baris) */}
+                  <div className="flex flex-1 gap-2">
                   <div className="relative flex-1">
                     <Search className="absolute inset-y-0 left-3 my-auto h-3.5 w-3.5 text-slate-400" />
                     <input
@@ -2543,6 +2593,10 @@ export default function SerahTerima() {
                         className="absolute inset-y-0 right-3 my-auto text-slate-400 hover:text-slate-650 text-base leading-none cursor-pointer"
                       >✕</button>
                     )}
+                  </div>
+
+                  {/* Cetak nota thermal sesuai filter ruangan */}
+                  <PrintNotaSerahTerima getData={getPickupPrintData} disabled={loadingLinens} />
                   </div>
                 </div>
 
@@ -3092,7 +3146,8 @@ export default function SerahTerima() {
                   {/* Room Selector */}
                   <RoomStatusSelect value={selectedRoomId} onChange={setSelectedRoomId} rooms={uniqueRooms} roomStatus={deliveryRoomStatus} />
 
-                  {/* Search bar */}
+                  {/* Search bar + tombol cetak nota (satu baris) */}
+                  <div className="flex flex-1 gap-2">
                   <div className="relative flex-1">
                     <Search className="absolute inset-y-0 left-3 my-auto h-3.5 w-3.5 text-slate-400" />
                     <input
@@ -3109,6 +3164,10 @@ export default function SerahTerima() {
                         className="absolute inset-y-0 right-3 my-auto text-slate-400 hover:text-slate-650 text-base leading-none cursor-pointer"
                       >✕</button>
                     )}
+                  </div>
+
+                  {/* Cetak nota thermal sesuai filter ruangan */}
+                  <PrintNotaSerahTerima getData={getDeliveryPrintData} />
                   </div>
                 </div>
 
