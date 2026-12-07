@@ -27,6 +27,7 @@ import unitComplaintRoutes from './api/routes/unit/unit-complaint.routes.js';
 import unitSerahTerimaRoutes from './api/routes/unit/unit-serahTerima.routes.js';
 import unitSerahTerimaKomersilRoutes from './api/routes/unit/unit-serahTerimaKomersil.routes.js';
 import socketNotifyRoutes from './api/routes/internal/socketNotify.routes.js';
+import { activityLogger } from './api/middleware/activityLog.js';
 
 // Resolve directory paths
 const __filename = fileURLToPath(import.meta.url);
@@ -67,6 +68,8 @@ const PORT = process.env.PORT || 5000;
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
+// Log aktivitas semua perubahan data (siapa, kapan, apa) -> tr_activity_log
+app.use(activityLogger);
 
 // ==========================
 // Static Storage

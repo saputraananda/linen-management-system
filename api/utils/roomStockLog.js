@@ -52,3 +52,32 @@ export const logRoomStockChanges = async (conn, before, after, { prefix, actor }
 /** Nama pelaku dari token login */
 export const actorName = (user, fallback = 'Sistem') =>
   user?.nurseName || user?.fullName || user?.username || fallback;
+
+/**
+ * Ubah stok alokasi (stock_in_rs) satu linen-ruangan lalu catat angka lama -> baru ke tr_unit_activity_log.
+ * Dipakai pensil Gudang RS & edit stok ruangan (IKM / Tim Linen RS) supaya ketahuan siapa yang mengubah.
+ * actionType: mis. 'IKM_STOK_GUDANG', 'RS_STOK_RUANGAN'
+ */
+export const setRoomStockInRs = async (pool, { hospitalLinenId, roomId, value, actionType, actor }) => {
+  const [old] = await pool.query(
+    'SELECT stock_in_rs FROM mst_hospital_linen_rooms WHERE hospital_linen_id = ? AND room_id = ?',
+    [hospitalLinenId, roomId]
+  );
+  await pool.query(
+    `INSERT INTO mst_hospital_linen_rooms (hospital_linen_id, room_id, stock_in_rs)
+     VALUES (?, ?, ?)
+     ON DUPLICATE KEY UPDATE stock_in_rs = VALUES(stock_in_rs)`,
+    [hospitalLinenId, roomId, value]
+  );
+  const oldValue = old.length ? Number(old[0].stock_in_rs || 0) : 0;
+  if (oldValue === Number(value)) return;
+  try {
+    await pool.query(
+      `INSERT INTO tr_unit_activity_log (hospital_linen_id, room_id, nurse_name, action_type, old_value, new_value)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [hospitalLinenId, roomId, String(actor || 'Sistem').slice(0, 150), actionType, oldValue, Number(value)]
+    );
+  } catch (err) {
+    console.error('[roomStockLog] gagal mencatat perubahan stok:', err.message);
+  }
+};

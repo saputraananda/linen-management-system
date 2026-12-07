@@ -1,7 +1,7 @@
 import { ikmPool, mainPool } from '../../db/pool.js';
 import { hideEmptyStock } from '../../utils/hideEmptyStock.js';
 import { CUCI_QTY_SQL } from '../../utils/cuciSql.js';
-import { snapshotRoomStock, logRoomStockChanges, actorName } from '../../utils/roomStockLog.js';
+import { snapshotRoomStock, logRoomStockChanges, actorName, setRoomStockInRs } from '../../utils/roomStockLog.js';
 
 /**
  * Get list of all active hospitals
@@ -489,12 +489,10 @@ export const updateGudang = async (req, res) => {
     const gudangRoomId = gudangRooms[0].id;
 
     // 3. Upsert into mst_hospital_linen_rooms for this gudangRoomId and hospitalLinenId
-    await ikmPool.query(
-      `INSERT INTO mst_hospital_linen_rooms (hospital_linen_id, room_id, stock_in_rs) 
-       VALUES (?, ?, ?) 
-       ON DUPLICATE KEY UPDATE stock_in_rs = VALUES(stock_in_rs)`,
-      [hospitalLinenId, gudangRoomId, valGudang]
-    );
+    await setRoomStockInRs(ikmPool, {
+      hospitalLinenId, roomId: gudangRoomId, value: valGudang,
+      actionType: 'IKM_STOK_GUDANG', actor: actorName(req.user)
+    });
 
     // Emit real-time socket.io event
     const io = req.app.get('io');
@@ -577,12 +575,10 @@ export const updateRoomStock = async (req, res) => {
     }
 
     // Upsert into mst_hospital_linen_rooms
-    await ikmPool.query(
-      `INSERT INTO mst_hospital_linen_rooms (hospital_linen_id, room_id, stock_in_rs) 
-       VALUES (?, ?, ?) 
-       ON DUPLICATE KEY UPDATE stock_in_rs = VALUES(stock_in_rs)`,
-      [hospitalLinenId, roomId, finalStockInRs]
-    );
+    await setRoomStockInRs(ikmPool, {
+      hospitalLinenId, roomId: roomId, value: finalStockInRs,
+      actionType: 'IKM_STOK_RUANGAN', actor: actorName(req.user)
+    });
 
     // Get hospital_id to emit socket event
     const [linens] = await ikmPool.query(

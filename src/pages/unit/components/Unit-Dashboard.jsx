@@ -20,6 +20,11 @@ const LOG_ACTION_LABELS = {
   PICKUP_DIRTY: 'Diambil IKM · Dirty',
   KOREKSI_TERPAKAI: 'Koreksi Kotor · Terpakai',
   KOREKSI_DIRTY: 'Koreksi Kotor · Dirty',
+  IKM_STOK_GUDANG: 'Ubah Stok Gudang · IKM',
+  IKM_STOK_RUANGAN: 'Ubah Stok Ruangan · IKM',
+  RS_STOK_GUDANG: 'Ubah Stok Gudang · Tim Linen RS',
+  RS_STOK_RUANGAN: 'Ubah Stok Ruangan · Tim Linen RS',
+  SUPERAPP_STOK_RUANGAN: 'Ubah Stok · Master Linen SuperApp',
 };
 
 export default function UnitDashboard() {
