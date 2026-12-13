@@ -73,7 +73,8 @@ export const getUnitTransactions = async (req, res) => {
         CASE WHEN t.total_kg_valet IS NULL THEN NULL ELSE t.total_kg_valet + COALESCE(h.kg_agreement, 0) END AS kg_total,
         (SELECT COUNT(*) FROM tr_linen_transaction_detail d WHERE d.transaction_id = t.id${roomCond}) AS total_items,
         (SELECT COALESCE(SUM(qty_kotor), 0) FROM tr_linen_transaction_detail d WHERE d.transaction_id = t.id${roomCond}) AS total_qty_kotor,
-        (SELECT COALESCE(SUM(qty_bersih), 0) FROM tr_linen_transaction_detail d WHERE d.transaction_id = t.id${roomCond}) AS total_qty_bersih`;
+        (SELECT COALESCE(SUM(qty_bersih), 0) FROM tr_linen_transaction_detail d WHERE d.transaction_id = t.id${roomCond}) AS total_qty_bersih,
+        (SELECT a.role FROM tr_linen_transaction_audit a WHERE a.transaction_id = t.id ORDER BY a.id LIMIT 1) AS first_actor_role`;
     const selectParams = rooms ? [rooms, rooms, rooms] : [];
 
     let from = `
@@ -265,3 +266,159 @@ export const getUnitShortageDeliveryDetail = async (req, res) => {
     return res.status(500).json({ success: false, message: 'Gagal memuat rincian Surat Jalan', error: error.message });
   }
 };
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Unduh Rekap untuk unit (format sama dengan Unduh Rekap di SuperApp Serah Terima Linen),
+// dibatasi ke ruangan unit yang login. Akun unit bersama (tanpa userUnitId) = seluruh RS.
+// Harga cuci/sewa TIDAK dikirim ke RS/unit — rekap mereka hanya berisi jumlah (pcs/kg).
+// ─────────────────────────────────────────────────────────────────────────────
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+const linenDisplay = (row) => {
+  const parts = [row.master_linen_name, row.size_name, row.color_name, row.material_name].filter(Boolean);
+  return { ...row, linen_display_name: row.hospital_linen_name || parts.join(' ') };
+};
+
+/** Validasi periode + ambil RS & label unit. Mengembalikan null bila respons sudah dikirim. */
+const loadRekapScope = async (req, res, scopeFn, withFirstBast = false) => {
+  const { startDate, endDate } = req.query;
+  if (!ISO_DATE.test(startDate || '') || !ISO_DATE.test(endDate || '') || startDate > endDate) {
+    res.status(400).json({ success: false, message: 'Tanggal awal dan akhir harus diisi' });
+    return null;
+  }
+  const hospitalId = Number(req.user.id);
+  const rooms = scopeFn(req);
+  const [hospitals] = await ikmPool.query(
+    `SELECT h.id, h.hospital_name${withFirstBast
+      ? `, (SELECT DATE_FORMAT(MIN(b.bast_date), '%Y-%m-%d') FROM tr_bast_linen_sewa b WHERE b.hospital_id = h.id) AS first_bast_date`
+      : ''}
+     FROM mst_hospital h WHERE h.id = ?`,
+    [hospitalId]
+  );
+  if (!hospitals.length) {
+    res.status(404).json({ success: false, message: 'Rumah sakit tidak ditemukan' });
+    return null;
+  }
+  let unitName = null;
+  if (rooms) {
+    if (!rooms.length) {
+      res.status(400).json({ success: false, message: 'Akun ini belum memiliki ruangan' });
+      return null;
+    }
+    const [rr] = await ikmPool.query('SELECT room_name FROM mst_rooms_rs WHERE id IN (?) ORDER BY room_name', [rooms]);
+    unitName = rr.map((r) => r.room_name).join(', ') || null;
+  }
+  return { startDate, endDate, hospitalId, rooms, hospital: { ...hospitals[0], unit_name: unitName } };
+};
+
+const LINEN_SELECT = `
+  SELECT hl.id AS hospital_linen_id, hl.hospital_id, hl.hospital_linen_name, hl.ownership_type,
+         hl.grammage,
+         l.linen_name AS master_linen_name, sz.size_name, cl.color_name, mt.material_name`;
+const LINEN_FROM = `
+  FROM mst_hospital_linen hl
+  LEFT JOIN mst_linen l ON l.id = hl.linen_id
+  LEFT JOIN mst_size sz ON l.size_id = sz.id
+  LEFT JOIN mst_color cl ON l.color_id = cl.id
+  LEFT JOIN mst_material mt ON l.material_id = mt.id`;
+
+/** GET /api/unit/serah-terima/rekap/cuci?startDate&endDate&ownership_type=SEWA|MILIK_RS */
+// scopeFn: req -> null (seluruh RS) | array id ruangan
+const rekapCuciHandler = (scopeFn) => async (req, res) => {
+  try {
+    const scope = await loadRekapScope(req, res, scopeFn);
+    if (!scope) return;
+    const { startDate, endDate, hospitalId, rooms, hospital } = scope;
+    const ownership = ['SEWA', 'MILIK_RS'].includes(req.query.ownership_type) ? req.query.ownership_type : null;
+
+    // Linen unit: yang terdaftar di ruangan unit atau pernah dicuci dari ruangan unit
+    let linenSql = `${LINEN_SELECT} ${LINEN_FROM}
+      WHERE hl.is_active = 1 AND COALESCE(hl.is_commercial, 0) = 0 AND hl.hospital_id = ?`;
+    const linenParams = [hospitalId];
+    if (ownership) { linenSql += ' AND hl.ownership_type = ?'; linenParams.push(ownership); }
+    if (rooms) {
+      linenSql += ` AND (EXISTS (SELECT 1 FROM mst_hospital_linen_rooms hlr WHERE hlr.hospital_linen_id = hl.id AND hlr.room_id IN (?))
+        OR EXISTS (SELECT 1 FROM tr_linen_transaction_detail rd WHERE rd.hospital_linen_id = hl.id AND rd.room_id IN (?)))`;
+      linenParams.push(rooms, rooms);
+    }
+    linenSql += ' ORDER BY hl.hospital_linen_name ASC, l.linen_name ASC';
+    const [linens] = await ikmPool.query(linenSql, linenParams);
+
+    const [transactions] = await ikmPool.query(
+      `SELECT tr.hospital_id, DATE_FORMAT(tr.pickup_date, '%Y-%m-%d') AS tx_date, d.hospital_linen_id,
+              SUM(d.qty_kotor) AS total_qty_kotor, SUM(d.qty_bersih) AS total_qty_bersih
+       FROM tr_linen_transaction tr
+       JOIN tr_linen_transaction_detail d ON d.transaction_id = tr.id
+       WHERE tr.hospital_id = ? AND tr.pickup_date >= ? AND tr.pickup_date <= ?${rooms ? ' AND d.room_id IN (?)' : ''}
+       GROUP BY tr.hospital_id, DATE_FORMAT(tr.pickup_date, '%Y-%m-%d'), d.hospital_linen_id`,
+      [hospitalId, `${startDate} 00:00:00`, `${endDate} 23:59:59`, ...(rooms ? [rooms] : [])]
+    );
+
+    return res.json({ success: true, hospitals: [hospital], linens: linens.map(linenDisplay), transactions });
+  } catch (error) {
+    console.error('Error unit rekap cuci:', error);
+    return res.status(500).json({ success: false, message: 'Gagal memuat rekap cuci linen' });
+  }
+};
+
+/** GET /api/unit/serah-terima/rekap/sewa?startDate&endDate */
+const rekapSewaHandler = (scopeFn) => async (req, res) => {
+  try {
+    const scope = await loadRekapScope(req, res, scopeFn, true);
+    if (!scope) return;
+    const { startDate, endDate, hospitalId, rooms, hospital } = scope;
+
+    // stock_in_rs = stok ruangan unit (dipakai hanya untuk RS yang belum memakai BAST)
+    const stockSql = rooms
+      ? '(SELECT COALESCE(SUM(hlr.stock_in_rs), 0) FROM mst_hospital_linen_rooms hlr WHERE hlr.hospital_linen_id = hl.id AND hlr.room_id IN (?))'
+      : 'hl.stock_in_rs';
+    let linenSql = `${LINEN_SELECT}, ${stockSql} AS stock_in_rs ${LINEN_FROM}
+      WHERE hl.is_active = 1 AND COALESCE(hl.is_commercial, 0) = 0 AND hl.ownership_type = 'SEWA' AND hl.hospital_id = ?`;
+    const linenParams = rooms ? [rooms, hospitalId] : [hospitalId];
+    if (rooms) {
+      linenSql += ` AND (EXISTS (SELECT 1 FROM mst_hospital_linen_rooms hlr WHERE hlr.hospital_linen_id = hl.id AND hlr.room_id IN (?))
+        OR EXISTS (SELECT 1 FROM tr_bast_linen_sewa_detail bd JOIN tr_bast_linen_sewa bb ON bb.id = bd.bast_id
+                   WHERE bd.hospital_linen_id = hl.id AND COALESCE(bd.room_id, bb.room_id) IN (?))
+        OR EXISTS (SELECT 1 FROM tr_linen_transaction_detail rd WHERE rd.hospital_linen_id = hl.id AND rd.room_id IN (?)))`;
+      linenParams.push(rooms, rooms, rooms);
+    }
+    linenSql += ' ORDER BY hl.hospital_linen_name ASC, l.linen_name ASC';
+    const [linens] = await ikmPool.query(linenSql, linenParams);
+
+    const [movements] = await ikmPool.query(
+      `SELECT b.hospital_id, d.hospital_linen_id, DATE_FORMAT(b.bast_date, '%Y-%m-%d') AS move_date,
+              COALESCE(SUM(d.qty_pengiriman), 0) AS qty_pengiriman,
+              COALESCE(SUM(d.qty_penarikan), 0) AS qty_penarikan
+       FROM tr_bast_linen_sewa b
+       JOIN tr_bast_linen_sewa_detail d ON d.bast_id = b.id
+       WHERE b.hospital_id = ? AND b.bast_date <= ?${rooms ? ' AND COALESCE(d.room_id, b.room_id) IN (?)' : ''}
+       GROUP BY b.hospital_id, d.hospital_linen_id, DATE_FORMAT(b.bast_date, '%Y-%m-%d')`,
+      [hospitalId, `${endDate} 23:59:59`, ...(rooms ? [rooms] : [])]
+    );
+
+    const [usage] = await ikmPool.query(
+      `SELECT tr.hospital_id, d.hospital_linen_id, DATE_FORMAT(tr.pickup_date, '%Y-%m-%d') AS tx_date,
+              COALESCE(SUM(d.qty_kotor), 0) AS total_qty_kotor
+       FROM tr_linen_transaction tr
+       JOIN tr_linen_transaction_detail d ON d.transaction_id = tr.id
+       JOIN mst_hospital_linen hl ON hl.id = d.hospital_linen_id
+       WHERE tr.hospital_id = ? AND hl.ownership_type = 'SEWA' AND COALESCE(hl.is_commercial, 0) = 0
+         AND tr.pickup_date >= ? AND tr.pickup_date <= ?${rooms ? ' AND d.room_id IN (?)' : ''}
+       GROUP BY tr.hospital_id, d.hospital_linen_id, DATE_FORMAT(tr.pickup_date, '%Y-%m-%d')`,
+      [hospitalId, `${startDate} 00:00:00`, `${endDate} 23:59:59`, ...(rooms ? [rooms] : [])]
+    );
+
+    return res.json({ success: true, hospitals: [hospital], linens: linens.map(linenDisplay), movements, usage });
+  } catch (error) {
+    console.error('Error unit rekap sewa:', error);
+    return res.status(500).json({ success: false, message: 'Gagal memuat rekap sewa linen' });
+  }
+};
+
+// Unit: hanya ruangan unit (akun unit bersama = seluruh RS)
+export const getUnitRekapCuci = rekapCuciHandler(roomScope);
+export const getUnitRekapSewa = rekapSewaHandler(roomScope);
+// Tim Linen RS: seluruh ruangan rumah sakitnya
+export const getRsRekapCuci = rekapCuciHandler(() => null);
+export const getRsRekapSewa = rekapSewaHandler(() => null);

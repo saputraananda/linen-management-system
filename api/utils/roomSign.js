@@ -172,7 +172,8 @@ export const findLockedChangedRooms = async (conn, transactionId, before, after,
        FROM tr_linen_transaction_room_sign s
        INNER JOIN mst_rooms_rs r ON r.id = s.room_id
       WHERE s.transaction_id = ? AND s.room_id IN (?)
-        AND s.signature_nurse_${stage} IS NOT NULL AND s.signature_valet_${stage} IS NOT NULL`,
+        -- Terkunci sejak perawat TTD (TTD valet boleh menyusul): angka yang ditandatangani perawat tidak boleh berubah
+        AND s.signature_nurse_${stage} IS NOT NULL`,
     [transactionId, changed]);
   return rows.map(r => r.room_name);
 };

@@ -1558,7 +1558,7 @@ export default function KurangKirimKomersil() {
 
       {/* ════════════════════════ DETAILED HISTORICAL SJ PREVIEW MODAL ════════════════════════ */}
       {viewingSj && createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-[fadeIn_0.2s_ease-out] no-print">
+        <div className="fixed inset-0 z-[9999] overscroll-contain flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-[fadeIn_0.2s_ease-out] no-print">
           <div className="w-full max-w-4xl bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden max-h-[90vh] flex flex-col animate-[scaleIn_0.2s_ease-out]">
             {/* Header */}
             <div className="p-5 border-b border-slate-200 bg-slate-50 flex items-center justify-between">

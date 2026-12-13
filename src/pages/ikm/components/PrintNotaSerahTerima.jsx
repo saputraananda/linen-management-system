@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import useBodyScrollLock from '../../../utils/useBodyScrollLock';
 import { Printer, X, Link2, Unlink, RefreshCw, AlertCircle, CheckCircle2 } from 'lucide-react';
 import ikmLogo from '../../../assets/images/ikm_black.png';
 import {
@@ -63,6 +65,7 @@ function NotaPreview({ data, paper }) {
  */
 export default function PrintNotaSerahTerima({ getData, disabled, variant = 'icon' }) {
   const [open, setOpen] = useState(false);
+  useBodyScrollLock(open);
   const [data, setData] = useState(null);
   const [paper, setPaper] = useState(getNotaPaperSize());
   const [connected, setConnected] = useState(isPrinterConnected());
@@ -168,8 +171,8 @@ export default function PrintNotaSerahTerima({ getData, disabled, variant = 'ico
       </button>
       )}
 
-      {open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4" onClick={() => !busy && setOpen(false)}>
+      {open && createPortal(
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center overscroll-contain bg-slate-950/60 backdrop-blur-sm p-4" onClick={() => !busy && setOpen(false)}>
           <div className="w-full max-w-md max-h-[92vh] flex flex-col bg-white rounded-2xl shadow-xl overflow-hidden" onClick={e => e.stopPropagation()}>
             <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-100">
               <div>
@@ -266,7 +269,8 @@ export default function PrintNotaSerahTerima({ getData, disabled, variant = 'ico
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );

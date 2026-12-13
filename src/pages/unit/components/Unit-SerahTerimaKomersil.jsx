@@ -5,7 +5,7 @@ import {
     FileText, Search, Calendar, CheckCircle2,
     AlertTriangle, ArrowLeft, RefreshCw, ChevronRight,
     User, Clock, AlertCircle, Warehouse, Building,
-    Shirt, Info, X, Printer, ListCollapse
+    Shirt, Info, X, Printer, ListCollapse, Download
 } from 'lucide-react';
 import exportSuratJalanKurangKirimKomersil from '../../ikm/utils/exportSuratJalanKurangKirimKomersil.js';
 import exportSerahTerimaLinenKomersil from '../../rs/utils/exportSerahTerimaLinenKomersil.js';
@@ -20,6 +20,30 @@ const toTitleCase = (str) => {
         .map(word => word.charAt(0).toUpperCase() + word.slice(1))
         .join(' ');
 };
+
+/** Nilai tampilan satu baris riwayat (dipakai tabel desktop & kartu smartphone) */
+const txListView = (tx) => {
+    const totalShortage = Math.max(0, parseInt(tx.total_qty_kotor || 0) - parseInt(tx.total_qty_bersih || 0));
+    const isDone = tx.status === 'SELESAI';
+    const hasShortage = isDone && totalShortage > 0;
+    const pickupAt = tx.pickup_date ? new Date(tx.pickup_date) : null;
+    const pickupLabel = pickupAt
+        ? pickupAt.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) + ' · ' +
+          pickupAt.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }).replace(':', '.')
+        : '—';
+    const status = !isDone
+        ? { label: 'Proses', dot: 'bg-amber-500', cls: 'bg-amber-50 text-amber-700 ring-amber-200' }
+        : hasShortage
+            ? { label: `Kurang ${totalShortage}`, dot: 'bg-rose-500', cls: 'bg-rose-50 text-rose-700 ring-rose-200' }
+            : { label: 'Selesai', dot: 'bg-emerald-500', cls: 'bg-emerald-50 text-emerald-700 ring-emerald-200' };
+    const kgInfo = [
+        tx.total_kg_valet != null && `${Number(tx.total_kg_valet).toLocaleString('id-ID', { maximumFractionDigits: 2 })} Kg`,
+        tx.kg_total != null && tx.kg_agreement != null && `Ditagih ${Number(tx.kg_total).toLocaleString('id-ID', { maximumFractionDigits: 2 })} Kg`,
+        Number(tx.is_express) === 1 && 'Express'
+    ].filter(Boolean).join(' · ');
+    return { isDone, hasShortage, pickupLabel, status, kgInfo, valetName: tx.user_pickup_name || '', staffName: tx.hospital_staff_pickup || '' };
+};
+const initialsOf = (name) => (name ? name.split(' ').filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() : '?');
 
 export default function UnitSerahTerimaKomersil() {
     // Detail transaksi tampil sebagai halaman: <daftar>/:txId
@@ -386,7 +410,90 @@ export default function UnitSerahTerimaKomersil() {
                             </p>
                         </div>
                     ) : (
-                        <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+                        <>
+                        {/* Smartphone: kartu */}
+                        <div className="md:hidden space-y-3">
+                            {transactions.map((tx, index) => {
+                                const { isDone, hasShortage, pickupLabel, status, kgInfo, valetName, staffName } = txListView(tx);
+                                return (
+                                    <div
+                                        key={tx.id}
+                                        onClick={() => openDetailPage(tx.id)}
+                                        className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 active:bg-teal-50/40 transition cursor-pointer"
+                                    >
+                                        <div className="flex items-start justify-between gap-3">
+                                            <div className="min-w-0">
+                                                <p className="text-[10px] font-semibold text-slate-400 tabular-nums">#{index + 1}</p>
+                                                <p className="font-bold text-slate-900 whitespace-nowrap">{tx.form_number}</p>
+                                                <p className="text-xs text-slate-400 whitespace-nowrap">{pickupLabel}</p>
+                                                {kgInfo && <p className="mt-0.5 text-xs font-medium text-slate-500">{kgInfo}</p>}
+                                            </div>
+                                            <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 ring-inset whitespace-nowrap ${status.cls}`}>
+                                                <span className={`h-1.5 w-1.5 rounded-full ${status.dot}`} />
+                                                {status.label}
+                                            </span>
+                                        </div>
+
+                                        <div className="mt-3 grid grid-cols-2 gap-3 text-xs">
+                                            <div className="flex items-center gap-2 min-w-0">
+                                                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-teal-100 text-[10px] font-bold text-teal-700">{initialsOf(valetName)}</span>
+                                                <div className="min-w-0">
+                                                    <p className="text-[9px] font-semibold uppercase tracking-wider text-slate-400">Valet IKM</p>
+                                                    <p className="font-semibold text-slate-800 truncate">{valetName || '—'}</p>
+                                                </div>
+                                            </div>
+                                            <div className="flex items-center gap-2 min-w-0">
+                                                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-sky-100 text-[10px] font-bold text-sky-700">{initialsOf(staffName)}</span>
+                                                <div className="min-w-0">
+                                                    <p className="text-[9px] font-semibold uppercase tracking-wider text-slate-400">Petugas RS</p>
+                                                    <p className="font-semibold text-slate-800 truncate">{staffName || '—'}</p>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <div className="mt-3 flex items-center justify-between gap-3 border-t border-slate-100 pt-3">
+                                            <div className="flex items-center gap-4">
+                                                <div>
+                                                    <p className="text-[9px] font-semibold uppercase tracking-wider text-slate-400">Kotor</p>
+                                                    <p className="text-base font-bold text-slate-900 tabular-nums">{tx.total_qty_kotor}</p>
+                                                </div>
+                                                <div>
+                                                    <p className="text-[9px] font-semibold uppercase tracking-wider text-slate-400">Bersih</p>
+                                                    {isDone ? (
+                                                        <p className={`text-base font-bold tabular-nums ${hasShortage ? 'text-rose-600' : 'text-teal-700'}`}>{tx.total_qty_bersih}</p>
+                                                    ) : (
+                                                        <p className="text-base font-bold text-slate-300">—</p>
+                                                    )}
+                                                </div>
+                                            </div>
+                                            <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => handleDownloadExcel(e, tx)}
+                                                    disabled={downloadingTxId === tx.id}
+                                                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 active:scale-95 cursor-pointer disabled:opacity-50"
+                                                >
+                                                    {downloadingTxId === tx.id ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                                                    Excel
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => handleDownloadPdf(e, tx)}
+                                                    disabled={downloadingPdfTxId === tx.id}
+                                                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 active:scale-95 cursor-pointer disabled:opacity-50"
+                                                >
+                                                    {downloadingPdfTxId === tx.id ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <FileText className="h-3.5 w-3.5" />}
+                                                    PDF
+                                                </button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+
+                        {/* Desktop/tablet: tabel */}
+                        <div className="hidden md:block bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
                             <div className="overflow-x-auto">
                                 <table className="w-full text-sm border-collapse">
                                     <colgroup>
@@ -413,22 +520,7 @@ export default function UnitSerahTerimaKomersil() {
                                     </thead>
                                     <tbody className="divide-y divide-slate-100 text-slate-700">
                                         {transactions.map((tx, index) => {
-                                            const totalShortage = Math.max(0, parseInt(tx.total_qty_kotor || 0) - parseInt(tx.total_qty_bersih || 0));
-                                            const isDone = tx.status === 'SELESAI';
-                                            const hasShortage = isDone && totalShortage > 0;
-                                            const pickupAt = tx.pickup_date ? new Date(tx.pickup_date) : null;
-                                            const pickupLabel = pickupAt
-                                                ? pickupAt.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) + ' · ' +
-                                                  pickupAt.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }).replace(':', '.')
-                                                : '—';
-                                            const status = !isDone
-                                                ? { label: 'Proses', dot: 'bg-amber-500', cls: 'bg-amber-50 text-amber-700 ring-amber-200' }
-                                                : hasShortage
-                                                    ? { label: `Kurang ${totalShortage}`, dot: 'bg-rose-500', cls: 'bg-rose-50 text-rose-700 ring-rose-200' }
-                                                    : { label: 'Selesai', dot: 'bg-emerald-500', cls: 'bg-emerald-50 text-emerald-700 ring-emerald-200' };
-                                            const initialsOf = (name) => (name ? name.split(' ').filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() : '?');
-                                            const valetName = tx.user_pickup_name || '';
-                                            const staffName = tx.hospital_staff_pickup || '';
+                                            const { isDone, hasShortage, pickupLabel, status, valetName, staffName } = txListView(tx);
                                 
                                             return (
                                                 <tr
@@ -440,7 +532,7 @@ export default function UnitSerahTerimaKomersil() {
                                                         {index + 1}
                                                     </td>
                                                     <td className="py-4 px-4">
-                                                        <div className="font-bold text-slate-900 group-hover:text-teal-700 transition-colors">{tx.form_number}</div>
+                                                        <div className="font-bold text-slate-900 group-hover:text-teal-700 transition-colors whitespace-nowrap">{tx.form_number}</div>
                                                         <div className="mt-0.5 text-xs text-slate-400 whitespace-nowrap">{pickupLabel}</div>
                                                     </td>
                                                     <td className="py-4 px-4">
@@ -512,6 +604,7 @@ export default function UnitSerahTerimaKomersil() {
                                 </table>
                             </div>
                         </div>
+                        </>
                     )}
 
                 </div>

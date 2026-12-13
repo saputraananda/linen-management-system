@@ -35,7 +35,7 @@ const SigBox = ({ label, src, name }) => (
   </div>
 );
 
-export default function KomersilChildForm({ data, onBack, onSaved, onError }) {
+export default function KomersilChildForm({ data, onBack, onSaved, onError, apiBase = '/api/ikm' }) {
   const tx = data.transaction;
   const editable = !!tx.is_editable;
   const [isExpress, setIsExpress] = useState(Number(tx.is_express) === 1);
@@ -73,7 +73,7 @@ export default function KomersilChildForm({ data, onBack, onSaved, onError }) {
     setSaving(true);
     try {
       const token = localStorage.getItem('token');
-      const { data: res } = await axios.put(`/api/ikm/transactions-komersil/${tx.id}`, {
+      const { data: res } = await axios.put(`${apiBase}/transactions-komersil/${tx.id}`, {
         isExpress: isExpress ? 1 : 0,
         details: rows.map(r => ({ id: r.id, qtyBersih: r.bersih, lengthCm: r.length, widthCm: r.width, notes: r.notes }))
       }, { headers: { Authorization: `Bearer ${token}` } });

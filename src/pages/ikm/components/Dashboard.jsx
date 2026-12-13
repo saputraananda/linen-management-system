@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
+import ModalPortal from '../../../components/ModalPortal';
 import {
   Building, Lock, Unlock, Search, ArrowLeft, Shirt,
   Database, AlertTriangle, CheckCircle2, ChevronRight,
@@ -1152,7 +1153,7 @@ export default function ValetDashboard() {
 
       {/* Details Modal */}
       {selectedLinenDetail && (
-        <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <ModalPortal><div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-[9999] overscroll-contain flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-5xl w-full shadow-2xl overflow-hidden border border-slate-100 flex flex-col max-h-[85vh] animate-[fadeIn_0.2s_ease-out]">
 
             {/* Modal Header */}
@@ -1419,7 +1420,7 @@ export default function ValetDashboard() {
             </div>
 
           </div>
-        </div>
+        </div></ModalPortal>
       )}
 
       {/* Smart Terpakai Update Modal */}
@@ -1494,7 +1495,7 @@ export default function ValetDashboard() {
         const isDirtyTarget = updateTarget === 'dirty';
 
         return (
-          <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <ModalPortal><div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-[9999] overscroll-contain flex items-center justify-center p-4">
             <div className="bg-white rounded-3xl max-w-md w-full shadow-2xl overflow-hidden border border-slate-100 flex flex-col animate-[fadeIn_0.2s_ease-out]">
               
               {/* Header */}
@@ -1677,7 +1678,7 @@ export default function ValetDashboard() {
               </div>
 
             </div>
-          </div>
+          </div></ModalPortal>
         );
       })()}
 
@@ -1699,7 +1700,7 @@ export default function ValetDashboard() {
         }
 
         return (
-          <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <ModalPortal><div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-[9999] overscroll-contain flex items-center justify-center p-4">
             <div className="bg-white rounded-3xl max-w-md w-full shadow-2xl overflow-hidden border border-slate-100 flex flex-col animate-[fadeIn_0.2s_ease-out]">
               
               {/* Header */}
@@ -1812,7 +1813,7 @@ export default function ValetDashboard() {
               </div>
 
             </div>
-          </div>
+          </div></ModalPortal>
         );
       })()}
 
@@ -1834,7 +1835,7 @@ export default function ValetDashboard() {
         }
 
         return (
-          <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <ModalPortal><div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-[9999] overscroll-contain flex items-center justify-center p-4">
             <div className="bg-white rounded-3xl max-w-md w-full shadow-2xl overflow-hidden border border-slate-100 flex flex-col animate-[fadeIn_0.2s_ease-out]">
               
               {/* Header */}
@@ -1946,7 +1947,7 @@ export default function ValetDashboard() {
               </div>
 
             </div>
-          </div>
+          </div></ModalPortal>
         );
       })()}
 

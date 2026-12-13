@@ -158,60 +158,81 @@ export default function RSProfile() {
             </p>
           </div>
         ) : (
-          <div className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-            {visible.map((u) => (
-              <div key={u.id} className={`relative flex flex-col gap-3 px-5 py-4 transition hover:bg-slate-50/70 lg:flex-row lg:items-center lg:gap-6 ${u.is_active ? '' : 'opacity-70'}`}>
-                <div className={`absolute bottom-0 left-0 top-0 w-1 rounded-r-full ${u.is_active ? 'bg-[#126776]' : 'bg-slate-300'}`} />
-
-                <div className="min-w-0 pl-2 lg:w-1/4">
-                  <div className="flex items-center gap-2">
-                    <p className="truncate text-sm font-bold text-slate-800">{u.nurse_name}</p>
-                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${u.role === 'rs' ? 'bg-indigo-50 text-indigo-700' : 'bg-sky-50 text-sky-700'}`}>
-                      {u.role === 'rs' ? 'User RS' : 'Unit'}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {visible.map((u) => {
+              const initials = String(u.nurse_name || '?').split(' ').filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+              return (
+                <div key={u.id} className={`flex flex-col rounded-2xl border bg-white shadow-sm transition hover:shadow-md ${u.is_active ? 'border-slate-200' : 'border-slate-200 opacity-70'}`}>
+                  {/* Kepala kartu: avatar, nama, peran & status */}
+                  <div className="flex items-start gap-3 p-4">
+                    <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-sm font-bold ${u.is_active ? 'bg-gradient-to-br from-[#126776] to-[#1ea59e] text-white' : 'bg-slate-200 text-slate-500'}`}>
+                      {initials}
                     </span>
-                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${u.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
-                      {u.is_active ? 'Aktif' : 'Nonaktif'}
-                    </span>
-                  </div>
-                  <p className="mt-0.5 flex items-center gap-1 text-[11px] font-medium text-slate-500">
-                    <Phone className="h-3 w-3" /> {u.phone || '-'}
-                  </p>
-                </div>
-
-                <div className="pl-2 lg:w-1/4 lg:pl-0">
-                  <p className="flex items-center gap-1 text-[11px] font-medium text-slate-500">
-                    <KeyRound className="h-3 w-3" /> Login
-                  </p>
-                  <p className="mt-0.5 break-all font-mono text-xs font-semibold text-slate-700">{u.username} / {u.password}</p>
-                </div>
-
-                <div className="min-w-0 flex-1 pl-2 lg:pl-0">
-                  {u.role === 'rs' ? (
-                    <span className="text-[11px] font-medium text-slate-400">Akses semua unit</span>
-                  ) : u.room_ids.length === 0 ? (
-                    <span className="text-[11px] font-medium text-slate-400">Belum ada unit</span>
-                  ) : (
-                    <div className="flex flex-wrap gap-1.5">
-                      {u.room_ids.map((id) => (
-                        <span key={id} className="rounded-full border border-teal-100 bg-teal-50 px-2.5 py-0.5 text-[11px] font-bold text-teal-700">{roomName(id)}</span>
-                      ))}
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[15px] font-bold text-slate-800">{u.nurse_name}</p>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${u.role === 'rs' ? 'bg-indigo-50 text-indigo-700' : 'bg-sky-50 text-sky-700'}`}>
+                          {u.role === 'rs' ? 'User RS' : 'Unit'}
+                        </span>
+                        <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${u.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
+                          <span className={`h-1.5 w-1.5 rounded-full ${u.is_active ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                          {u.is_active ? 'Aktif' : 'Nonaktif'}
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500">
+                          <Phone className="h-3 w-3" /> {u.phone || '-'}
+                        </span>
+                      </div>
                     </div>
-                  )}
-                </div>
+                  </div>
 
-                <div className="flex shrink-0 items-center gap-0.5 pl-2 lg:pl-0">
-                  <button type="button" title="Edit" aria-label="Edit user" onClick={() => { setError(''); setForm({ ...u }); }} className="cursor-pointer rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-[#126776]">
-                    <Pencil className="h-4 w-4" />
-                  </button>
-                  <button type="button" title={u.is_active ? 'Nonaktifkan' : 'Aktifkan'} aria-label="Ubah status" onClick={() => toggle(u)} className="cursor-pointer rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-amber-600">
-                    <Power className="h-4 w-4" />
-                  </button>
-                  <button type="button" title="Hapus" aria-label="Hapus user" onClick={() => setDelTarget(u)} className="cursor-pointer rounded-lg p-2 text-slate-500 transition hover:bg-rose-50 hover:text-rose-600">
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+                  {/* Login */}
+                  <div className="mx-4 rounded-xl border border-slate-100 bg-slate-50 px-3 py-2.5">
+                    <p className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      <KeyRound className="h-3 w-3" /> Login
+                    </p>
+                    <div className="mt-1 grid grid-cols-2 gap-2">
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-medium text-slate-400">Username</p>
+                        <p className="break-all font-mono text-xs font-bold text-slate-700">{u.username}</p>
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-medium text-slate-400">Password</p>
+                        <p className="break-all font-mono text-xs font-bold text-slate-700">{u.password}</p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Unit */}
+                  <div className="flex-1 px-4 pt-3 pb-4">
+                    <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">Unit</p>
+                    {u.role === 'rs' ? (
+                      <span className="text-xs font-medium text-slate-500">Akses semua unit</span>
+                    ) : u.room_ids.length === 0 ? (
+                      <span className="text-xs font-medium text-slate-400">Belum ada unit</span>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {u.room_ids.map((id) => (
+                          <span key={id} className="rounded-full border border-teal-100 bg-teal-50 px-2.5 py-0.5 text-[11px] font-bold text-teal-700">{roomName(id)}</span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Aksi */}
+                  <div className="grid grid-cols-3 divide-x divide-slate-100 border-t border-slate-100 text-xs font-bold">
+                    <button type="button" onClick={() => { setError(''); setForm({ ...u }); }} className="flex cursor-pointer items-center justify-center gap-1.5 rounded-bl-2xl py-2.5 text-slate-600 transition hover:bg-slate-50 hover:text-[#126776]">
+                      <Pencil className="h-3.5 w-3.5" /> Edit
+                    </button>
+                    <button type="button" onClick={() => toggle(u)} className="flex cursor-pointer items-center justify-center gap-1.5 py-2.5 text-slate-600 transition hover:bg-amber-50 hover:text-amber-600">
+                      <Power className="h-3.5 w-3.5" /> {u.is_active ? 'Nonaktifkan' : 'Aktifkan'}
+                    </button>
+                    <button type="button" onClick={() => setDelTarget(u)} className="flex cursor-pointer items-center justify-center gap-1.5 rounded-br-2xl py-2.5 text-slate-600 transition hover:bg-rose-50 hover:text-rose-600">
+                      <Trash2 className="h-3.5 w-3.5" /> Hapus
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

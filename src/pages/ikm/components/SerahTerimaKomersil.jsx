@@ -201,16 +201,26 @@ const SignatureInput = ({ title, value, onChange, isEditable, name }) => {
   );
 };
 
-export default function SerahTerimaKomersil() {
+export default function SerahTerimaKomersil({ rsMode = false, embedded = false, openTxId = null, onClose = null } = {}) {
+  // embedded: dipasang di halaman Serah Terima Komersil Tim Linen RS untuk melanjutkan formulir openTxId;
+  // kembali ke daftar memanggil onClose.
+  // rsMode: formulir yang sama dipakai Tim Linen RS (RS dikunci ke akun login, Valet IKM dipilih manual)
+  const API = rsMode ? '/api/rs/form' : '/api/ikm';
+  const sessHospitalId = () => (rsMode ? localStorage.getItem('employeeId') : sessionStorage.getItem('valet_hospital_id')) || '';
+  const sessHospitalName = () => (rsMode ? localStorage.getItem('fullName') : sessionStorage.getItem('valet_hospital_name')) || '';
+  const selfEmployeeId = () => (rsMode ? '' : localStorage.getItem('employeeId')) || '';
+  const selfName = () => (rsMode ? '' : (localStorage.getItem('fullName') || localStorage.getItem('username'))) || '';
+
   const [activeTab, setActiveTab] = useState('history'); // 'history' | 'form'
-  const [hospitalId, setHospitalId] = useState(sessionStorage.getItem('valet_hospital_id') || '');
-  const [hospitalName, setHospitalName] = useState(sessionStorage.getItem('valet_hospital_name') || '');
+  const [booting, setBooting] = useState(embedded);
+  const [hospitalId, setHospitalId] = useState(sessHospitalId());
+  const [hospitalName, setHospitalName] = useState(sessHospitalName());
   const [toast, setToast] = useState({ show: false, message: '', type: 'success' });
   const [temporaryTxId, setTemporaryTxId] = useState(null);
 
   // Keep hospitalId and hospitalName in sync with sessionStorage in case of client-side navigation transitions
-  const currentSessionHospitalId = sessionStorage.getItem('valet_hospital_id') || '';
-  const currentSessionHospitalName = sessionStorage.getItem('valet_hospital_name') || '';
+  const currentSessionHospitalId = sessHospitalId();
+  const currentSessionHospitalName = sessHospitalName();
 
   if (currentSessionHospitalId !== hospitalId) {
     setHospitalId(currentSessionHospitalId);
@@ -229,7 +239,7 @@ export default function SerahTerimaKomersil() {
 
   // History tab states
   const [transactions, setTransactions] = useState([]);
-  const [loadingHistory, setLoadingHistory] = useState(!!sessionStorage.getItem('valet_hospital_id'));
+  const [loadingHistory, setLoadingHistory] = useState(!!sessHospitalId());
   const [searchQuery, setSearchQuery] = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
   const [startDate, setStartDate] = useState('');
@@ -238,9 +248,9 @@ export default function SerahTerimaKomersil() {
   // Form tab states (New transaction - Day 1 Kotor)
   const [linensList, setLinensList] = useState([]);
   const [loadingLinens, setLoadingLinens] = useState(false);
-  const [userPickup, setUserPickup] = useState(localStorage.getItem('employeeId') || '');
+  const [userPickup, setUserPickup] = useState(selfEmployeeId());
   const [userPickupName, setUserPickupName] = useState(
-    localStorage.getItem('fullName') || localStorage.getItem('username') || ''
+    selfName()
   );
   const [pickupDate, setPickupDate] = useState(
     new Date(new Date().getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)
@@ -309,6 +319,7 @@ export default function SerahTerimaKomersil() {
   }, []);
 
   useEffect(() => {
+    if (embedded) return;
     let viewKey;
     if (editingTransaction) {
       viewKey = `edit-${editingTransaction.transaction?.id}`;
@@ -324,6 +335,7 @@ export default function SerahTerimaKomersil() {
   }, [activeTab, editingTransaction]);
 
   useEffect(() => {
+    if (embedded) return undefined;
     const handlePopState = (event) => {
       const view = event.state?.serahTerimaKomersilView;
       if (!view) return;
@@ -351,7 +363,7 @@ export default function SerahTerimaKomersil() {
     setLoadingEmployees(true);
     try {
       const token = localStorage.getItem('token');
-      const { data } = await axios.get('/api/ikm/employees-komersil', {
+      const { data } = await axios.get(`${API}/employees-komersil`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       if (data?.success) {
@@ -439,7 +451,7 @@ export default function SerahTerimaKomersil() {
   const fetchHospitalInfo = async () => {
     try {
       const token = localStorage.getItem('token');
-      const { data } = await axios.get(`/api/ikm/dashboard-data?hospitalId=${hospitalId}&all=1`, {
+      const { data } = await axios.get(`${API}/dashboard-data?hospitalId=${hospitalId}&all=1`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       if (data?.success) {
@@ -454,7 +466,7 @@ export default function SerahTerimaKomersil() {
     setLoadingHistory(true);
     try {
       const token = localStorage.getItem('token');
-      let url = `/api/ikm/transactions-komersil?hospitalId=${hospitalId}`;
+      let url = `${API}/transactions-komersil?hospitalId=${hospitalId}`;
       if (startDate) url += `&startDate=${startDate}`;
       if (endDate) url += `&endDate=${endDate}`;
       if (filterStatus !== 'all') url += `&status=${filterStatus}`;
@@ -477,7 +489,7 @@ export default function SerahTerimaKomersil() {
     if (!silent) setLoadingLinens(true);
     try {
       const token = localStorage.getItem('token');
-      const { data } = await axios.get(`/api/ikm/hospital-linen-komersil?hospitalId=${hospitalId}`, {
+      const { data } = await axios.get(`${API}/hospital-linen-komersil?hospitalId=${hospitalId}`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       if (data?.success) {
@@ -568,6 +580,11 @@ export default function SerahTerimaKomersil() {
     e.preventDefault();
     setErrorMsg('');
 
+    if (!userPickup) {
+      setErrorMsg('Pilih nama Valet IKM terlebih dahulu.');
+      return;
+    }
+
     if (!hospitalStaffPickup.trim()) {
       setErrorMsg('Nama petugas RS pemeriksa (Pickup) wajib diisi.');
       return;
@@ -589,7 +606,7 @@ export default function SerahTerimaKomersil() {
     setSubmittingNew(true);
     try {
       const token = localStorage.getItem('token');
-      const { data } = await axios.post('/api/ikm/transactions-komersil', {
+      const { data } = await axios.post(`${API}/transactions-komersil`, {
         id: temporaryTxId,
         hospitalId: parseInt(hospitalId),
         userPickup: parseInt(userPickup),
@@ -612,8 +629,8 @@ export default function SerahTerimaKomersil() {
           fetchHistory();
         } else {
           setTemporaryTxId(null);
-          setUserPickup(localStorage.getItem('employeeId') || '');
-          setUserPickupName(localStorage.getItem('fullName') || localStorage.getItem('username') || '');
+          setUserPickup(selfEmployeeId());
+          setUserPickupName(selfName());
           setNotes('');
           setHospitalStaffPickup('');
           setHospitalAssistantPickup('');
@@ -647,7 +664,7 @@ export default function SerahTerimaKomersil() {
   const handleOpenEdit = async (tx) => {
     try {
       const token = localStorage.getItem('token');
-      const { data } = await axios.get(`/api/ikm/transactions-komersil/${tx.id}`, {
+      const { data } = await axios.get(`${API}/transactions-komersil/${tx.id}`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       if (data?.success) {
@@ -692,9 +709,9 @@ export default function SerahTerimaKomersil() {
         }
 
         setEditingTransaction(fullTx);
-        setUserDelivery(fullTx.transaction.user_delivery || localStorage.getItem('employeeId') || '');
+        setUserDelivery(fullTx.transaction.user_delivery || selfEmployeeId());
         setUserDeliveryName(
-          fullTx.transaction.user_delivery_name || localStorage.getItem('fullName') || localStorage.getItem('username') || ''
+          fullTx.transaction.user_delivery_name || selfName()
         );
         setHospitalStaffPickup(fullTx.transaction.hospital_staff_pickup || '');
         setHospitalAssistantPickup(fullTx.transaction.hospital_assistant_pickup || '');
@@ -741,6 +758,11 @@ export default function SerahTerimaKomersil() {
     if (!editingTransaction) return;
     setErrorMsg('');
 
+    if (!userDelivery) {
+      setErrorMsg('Pilih nama Valet IKM (pengirim) terlebih dahulu.');
+      return;
+    }
+
     if (!hospitalStaffDelivery.trim()) {
       setErrorMsg('Nama petugas RS penerima (Delivery) wajib diisi.');
       return;
@@ -767,7 +789,7 @@ export default function SerahTerimaKomersil() {
     setSubmittingEdit(true);
     try {
       const token = localStorage.getItem('token');
-      const { data } = await axios.put(`/api/ikm/transactions-komersil/${editingTransaction.transaction.id}`, {
+      const { data } = await axios.put(`${API}/transactions-komersil/${editingTransaction.transaction.id}`, {
         userDelivery: parseInt(userDelivery),
         hospitalStaffDelivery,
         hospitalAssistantDelivery,
@@ -976,8 +998,34 @@ export default function SerahTerimaKomersil() {
 
   const isEditable = editingTransaction ? editingTransaction.transaction.is_editable : false;
 
+  // embedded: buka formulir openTxId sekali, lalu kembali ke daftar setelah disimpan / ditutup
+  useEffect(() => {
+    if (!embedded || !hospitalId || !booting) return undefined;
+    let cancelled = false;
+    (async () => {
+      try {
+        if (openTxId) await handleOpenEdit({ id: openTxId });
+      } finally {
+        if (!cancelled) setBooting(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [embedded, hospitalId]);
+  useEffect(() => {
+    if (embedded && !booting && !childTx && !editingTransaction && activeTab === 'history') onClose?.();
+  }, [embedded, booting, childTx, editingTransaction, activeTab]);
+
+  if (embedded && booting) {
+    return (
+      <div className="flex flex-col items-center justify-center gap-3 py-24 text-slate-500">
+        <RefreshCw className="h-6 w-6 animate-spin text-teal-600" />
+        <p className="text-xs font-semibold">Membuka formulir...</p>
+      </div>
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-slate-50 py-6 sm:py-10">
+    <div className={embedded ? 'space-y-6' : 'min-h-screen bg-slate-50 py-6 sm:py-10'}>
       <div className="mx-auto max-w-screen-2xl px-4 sm:px-6 lg:px-8 space-y-6">
 
         {/* Header Banner Card */}
@@ -991,8 +1039,19 @@ export default function SerahTerimaKomersil() {
             </p>
           </div>
 
+          {embedded && (
+            <button
+              type="button"
+              onClick={() => onClose?.()}
+              className="inline-flex h-10 items-center gap-2 self-start md:self-center rounded-xl border border-slate-200 bg-white px-4 text-xs font-bold text-slate-600 shadow-sm hover:bg-slate-50 cursor-pointer"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              Kembali ke Daftar
+            </button>
+          )}
+
           {/* Tab Selector System */}
-          <div className="flex bg-slate-100 p-1.5 rounded-xl shrink-0 h-fit self-start md:self-center border border-slate-200">
+          <div className={`${embedded ? 'hidden' : 'flex'} bg-slate-100 p-1.5 rounded-xl shrink-0 h-fit self-start md:self-center border border-slate-200`}>
             <button
               onClick={() => { setActiveTab('history'); setEditingTransaction(null); setChildTx(null); }}
               className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${activeTab === 'history' && !editingTransaction
@@ -1030,6 +1089,7 @@ export default function SerahTerimaKomersil() {
                 onBack={() => { setChildTx(null); setActiveTab('history'); }}
                 onSaved={(msg) => { showToast(msg, 'success'); setChildTx(null); setActiveTab('history'); fetchHistory(); }}
                 onError={(msg) => showToast(msg, 'error')}
+                apiBase={API}
               />
             )}
 

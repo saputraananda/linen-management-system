@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, Fragment } from 'react';
+import { useEffect, useState, useRef, useMemo, Fragment } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import RoomStatusSelect from '../../ikm/components/RoomStatusSelect';
 import axios from 'axios';
@@ -6,8 +6,10 @@ import {
     FileText, Search, Calendar, CheckCircle2,
     AlertTriangle, ArrowLeft, RefreshCw, ChevronRight,
     User, Clock, AlertCircle, Warehouse, Building,
-    Shirt, Info, X, Printer, ListCollapse
+    Shirt, Info, X, Printer, ListCollapse, Download, ChevronDown
 } from 'lucide-react';
+import { exportRekapCuciLinenSewa } from '../utils/exportRekapCuciLinen.js';
+import { exportSewaLinen } from '../utils/exportSewaLinenUnit.js';
 import exportSuratJalanKurangKirim from '../../ikm/utils/exportSuratJalanKurangKirim.js';
 import kopSuratIkm from '../../../assets/images/kop_surat_ikm.png';
 import exportSerahTerimaLinen from '../utils/exportSerahTerimaLinen.js';
@@ -16,6 +18,7 @@ import { socket } from '../../../utils/socket';
 import Pagination from '../../../components/Pagination';
 import usePaging from '../../../utils/usePaging';
 import OwnershipBadge from '../../../components/OwnershipBadge';
+import UnitRoomSignModal from './UnitRoomSignModal';
 
 // Helper to convert string to Title Case
 const toTitleCase = (str) => {
@@ -26,6 +29,41 @@ const toTitleCase = (str) => {
         .map(word => word.charAt(0).toUpperCase() + word.slice(1))
         .join(' ');
 };
+
+const pad2 = (n) => String(n).padStart(2, '0');
+const toISO = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+const todayISO = () => toISO(new Date());
+const currentMonth = () => todayISO().slice(0, 7);
+const fmtTgl = (iso) => (iso ? new Date(`${iso}T00:00:00`).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '-');
+/** 'YYYY-MM' -> tanggal 1 s.d. hari terakhir bulan itu */
+const monthBounds = (ym) => {
+    const [y, m] = String(ym || currentMonth()).split('-').map(Number);
+    return { start: toISO(new Date(y, m - 1, 1)), end: toISO(new Date(y, m, 0)) };
+};
+
+/** Nilai tampilan satu baris riwayat (dipakai tabel desktop & kartu smartphone) */
+const txListView = (tx) => {
+    const totalShortage = Math.max(0, parseInt(tx.total_qty_kotor || 0) - parseInt(tx.total_qty_bersih || 0));
+    const isDone = tx.status === 'SELESAI';
+    const hasShortage = isDone && totalShortage > 0;
+    const pickupAt = tx.pickup_date ? new Date(tx.pickup_date) : null;
+    const pickupLabel = pickupAt
+        ? pickupAt.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) + ' · ' +
+          pickupAt.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }).replace(':', '.')
+        : '—';
+    const status = !isDone
+        ? { label: 'Proses', dot: 'bg-amber-500', cls: 'bg-amber-50 text-amber-700 ring-amber-200' }
+        : hasShortage
+            ? { label: `Kurang ${totalShortage}`, dot: 'bg-rose-500', cls: 'bg-rose-50 text-rose-700 ring-rose-200' }
+            : { label: 'Selesai', dot: 'bg-emerald-500', cls: 'bg-emerald-50 text-emerald-700 ring-emerald-200' };
+    const kgInfo = [
+        tx.total_kg_valet != null && `${Number(tx.total_kg_valet).toLocaleString('id-ID', { maximumFractionDigits: 2 })} Kg`,
+        tx.kg_total != null && tx.kg_agreement != null && `Ditagih ${Number(tx.kg_total).toLocaleString('id-ID', { maximumFractionDigits: 2 })} Kg`,
+        Number(tx.is_express) === 1 && 'Express'
+    ].filter(Boolean).join(' · ');
+    return { isDone, hasShortage, pickupLabel, status, kgInfo, valetName: tx.user_pickup_name || '', staffName: tx.hospital_staff_pickup || '' };
+};
+const initialsOf = (name) => (name ? name.split(' ').filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() : '?');
 
 export default function UnitSerahTerima() {
     // Detail transaksi tampil sebagai halaman: <daftar>/:txId
@@ -42,8 +80,22 @@ export default function UnitSerahTerima() {
     const [loadingHistory, setLoadingHistory] = useState(true);
     const [searchQuery, setSearchQuery] = useState('');
     const [filterStatus, setFilterStatus] = useState('all');
-    const [startDate, setStartDate] = useState('');
-    const [endDate, setEndDate] = useState('');
+    // Periode: Bulan (default, tgl 1 s.d. akhir bulan — bukan cutoff) / Range / 1 Hari
+    const [periodMode, setPeriodMode] = useState('month');
+    const [periodMonth, setPeriodMonth] = useState(currentMonth);
+    const [rangeStart, setRangeStart] = useState(() => monthBounds(currentMonth()).start);
+    const [rangeEnd, setRangeEnd] = useState(() => monthBounds(currentMonth()).end);
+    const [dayDate, setDayDate] = useState(todayISO);
+    const { startDate, endDate } = useMemo(() => {
+        if (periodMode === 'day') return { startDate: dayDate, endDate: dayDate };
+        if (periodMode === 'range') return { startDate: rangeStart, endDate: rangeEnd };
+        const b = monthBounds(periodMonth);
+        return { startDate: b.start, endDate: b.end };
+    }, [periodMode, periodMonth, rangeStart, rangeEnd, dayDate]);
+    const periodIsDefault = periodMode === 'month' && periodMonth === currentMonth();
+    const [rekapOpen, setRekapOpen] = useState(false);
+    const [exportingRekap, setExportingRekap] = useState(false);
+    const rekapRef = useRef(null);
     const pg = usePaging();
     // Nilai filter/halaman terbaru; dibaca fetchHistory agar pemanggil lama (socket, setelah edit) tidak memakai state basi
     const queryRef = useRef({});
@@ -52,6 +104,7 @@ export default function UnitSerahTerima() {
 
     // Details Modal States
     const [editingTransaction, setEditingTransaction] = useState(null); // stores active transaction detail
+    const [signTarget, setSignTarget] = useState(null); // { room, stage }: TTD unit dari akun unit
     const [detailTab, setDetailTab] = useState('detail'); // 'detail' | 'surat_jalan'
     const [showAuditLogs, setShowAuditLogs] = useState(false);
     const [loadingDetails, setLoadingDetails] = useState(false);
@@ -414,9 +467,45 @@ export default function UnitSerahTerima() {
     const handleResetFilters = () => {
         setSearchQuery('');
         setFilterStatus('all');
-        setStartDate('');
-        setEndDate('');
+        setPeriodMode('month');
+        setPeriodMonth(currentMonth());
         pg.resetPage();
+    };
+
+    // Tutup menu Unduh Rekap saat klik di luar
+    useEffect(() => {
+        const onDown = (e) => {
+            if (rekapRef.current && !rekapRef.current.contains(e.target)) setRekapOpen(false);
+        };
+        document.addEventListener('mousedown', onDown);
+        return () => document.removeEventListener('mousedown', onDown);
+    }, []);
+
+    // Unduh Rekap (format sama dengan SuperApp), hanya ruangan unit ini, periode = filter tanggal
+    const handleUnduhRekap = async (kind) => {
+        setRekapOpen(false);
+        if (!startDate || !endDate || startDate > endDate) {
+            showToast('Periode tanggal tidak valid', 'error');
+            return;
+        }
+        setExportingRekap(true);
+        try {
+            const token = localStorage.getItem('token');
+            const isSewa = kind === 'SEWA_LINEN';
+            const { data } = await axios.get(`/api/unit/serah-terima/rekap/${isSewa ? 'sewa' : 'cuci'}`, {
+                headers: { Authorization: `Bearer ${token}` },
+                params: { startDate, endDate, ...(isSewa ? {} : { ownership_type: kind }) }
+            });
+            if (!data?.success) throw new Error(data?.message || 'Gagal mengambil data rekap');
+            if (!data.linens?.length) throw new Error('Tidak ada linen untuk direkap pada unit ini');
+            if (isSewa) await exportSewaLinen(data, startDate, endDate);
+            else await exportRekapCuciLinenSewa(data, startDate, endDate, kind);
+            showToast('File rekap berhasil diunduh');
+        } catch (err) {
+            showToast(err.response?.data?.message || err.message || 'Gagal mengunduh rekap', 'error');
+        } finally {
+            setExportingRekap(false);
+        }
     };
 
     useEffect(() => {
@@ -430,6 +519,15 @@ export default function UnitSerahTerima() {
 
     return (
         <main className="min-h-screen bg-slate-50 py-6 sm:py-10">
+            {signTarget && editingTransaction && (
+                <UnitRoomSignModal
+                    txId={editingTransaction.transaction.id}
+                    room={signTarget.room}
+                    stage={signTarget.stage}
+                    onClose={() => setSignTarget(null)}
+                    onSigned={(msg) => { setSignTarget(null); showToast(msg); handleOpenDetail(editingTransaction.transaction.id); }}
+                />
+            )}
             {!txId && (
             <div className="mx-auto max-w-screen-2xl px-4 sm:px-6 lg:px-8">
                 <div className="space-y-6">
@@ -445,14 +543,51 @@ export default function UnitSerahTerima() {
                                     Portal pencatatan sirkulasi harian linen kotor & pengembalian bersih.
                                 </p>
                             </div>
-                            <button
-                                onClick={fetchHistory}
-                                disabled={loadingHistory}
-                                className="inline-flex h-10 px-4 items-center justify-center gap-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 font-bold text-xs shadow-sm transition active:scale-[0.98] cursor-pointer disabled:opacity-50 self-start md:self-center"
-                            >
-                                <RefreshCw className={`h-4 w-4 ${loadingHistory ? 'animate-spin' : ''}`} />
-                                Segarkan
-                            </button>
+                            <div className="flex flex-wrap items-center gap-2 self-start md:self-center relative">
+                                {/* Unduh Rekap — khusus ruangan unit ini, periode mengikuti filter tanggal */}
+                                <div className="sm:relative" ref={rekapRef}>
+                                    <button
+                                        type="button"
+                                        onClick={() => setRekapOpen((v) => !v)}
+                                        disabled={exportingRekap}
+                                        className="inline-flex h-10 px-4 items-center justify-center gap-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs shadow-sm transition active:scale-[0.98] cursor-pointer disabled:opacity-50"
+                                    >
+                                        {exportingRekap ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                                        {exportingRekap ? 'Mengekspor...' : 'Unduh Rekap'}
+                                        <ChevronDown className="h-4 w-4 opacity-80" />
+                                    </button>
+                                    {rekapOpen && (
+                                        <div className="absolute left-0 right-0 top-full sm:top-auto sm:left-auto sm:right-0 mt-2 sm:w-64 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl z-30">
+                                            {[
+                                                { kind: 'SEWA', label: 'Rekap Cuci Linen Sewa', color: 'text-blue-500' },
+                                                { kind: 'SEWA_LINEN', label: 'Rekap Sewa Linen', color: 'text-teal-600' },
+                                                { kind: 'MILIK_RS', label: 'Rekap Cuci Linen RS', color: 'text-emerald-500' },
+                                            ].map((o) => (
+                                                <button
+                                                    key={o.kind}
+                                                    type="button"
+                                                    onClick={() => handleUnduhRekap(o.kind)}
+                                                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-bold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+                                                >
+                                                    <FileText className={`h-4 w-4 ${o.color}`} />
+                                                    {o.label}
+                                                </button>
+                                            ))}
+                                            <p className="px-3 pt-1 pb-1.5 text-[10px] font-semibold text-slate-400">
+                                                Periode: {fmtTgl(startDate)}{startDate !== endDate ? ` – ${fmtTgl(endDate)}` : ''}
+                                            </p>
+                                        </div>
+                                    )}
+                                </div>
+                                <button
+                                    onClick={fetchHistory}
+                                    disabled={loadingHistory}
+                                    className="inline-flex h-10 px-4 items-center justify-center gap-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 font-bold text-xs shadow-sm transition active:scale-[0.98] cursor-pointer disabled:opacity-50"
+                                >
+                                    <RefreshCw className={`h-4 w-4 ${loadingHistory ? 'animate-spin' : ''}`} />
+                                    Segarkan
+                                </button>
+                            </div>
                         </div>
                     </div>
 
@@ -491,41 +626,65 @@ export default function UnitSerahTerima() {
                                 </select>
                             </div>
 
-                            {/* Start Date */}
+                            {/* Jenis Periode */}
                             <div className="space-y-1.5">
-                                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Mulai Tanggal</label>
-                                <div className="relative">
-                                    <input
-                                        type="date"
-                                        value={startDate}
-                                        onChange={(e) => { setStartDate(e.target.value); pg.resetPage(); }}
-                                        className="block w-full pl-9 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-4 focus:ring-teal-500/5 focus:border-teal-500 transition-all text-slate-700 cursor-pointer"
-                                    />
-                                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
-                                        <Calendar className="h-4 w-4" />
-                                    </div>
-                                </div>
+                                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Periode</label>
+                                <select
+                                    value={periodMode}
+                                    onChange={(e) => { setPeriodMode(e.target.value); pg.resetPage(); }}
+                                    className="block w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-4 focus:ring-teal-500/5 focus:border-teal-500 transition-all text-slate-700 cursor-pointer"
+                                >
+                                    <option value="month">Bulan</option>
+                                    <option value="range">Range Tanggal</option>
+                                    <option value="day">1 Hari</option>
+                                </select>
                             </div>
 
-                            {/* End Date */}
+                            {/* Nilai Periode */}
                             <div className="space-y-1.5">
-                                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Sampai Tanggal</label>
-                                <div className="relative">
-                                    <input
-                                        type="date"
-                                        value={endDate}
-                                        onChange={(e) => { setEndDate(e.target.value); pg.resetPage(); }}
-                                        className="block w-full pl-9 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-4 focus:ring-teal-500/5 focus:border-teal-500 transition-all text-slate-700 cursor-pointer"
-                                    />
-                                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
-                                        <Calendar className="h-4 w-4" />
+                                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">
+                                    {periodMode === 'month' ? 'Bulan' : periodMode === 'range' ? 'Dari – Sampai' : 'Tanggal'}
+                                </label>
+                                {periodMode === 'range' ? (
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <input
+                                            type="date"
+                                            value={rangeStart}
+                                            max={rangeEnd || undefined}
+                                            onChange={(e) => { if (e.target.value) { setRangeStart(e.target.value); pg.resetPage(); } }}
+                                            className="block w-full px-2.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-4 focus:ring-teal-500/5 focus:border-teal-500 transition-all text-slate-700 cursor-pointer"
+                                        />
+                                        <input
+                                            type="date"
+                                            value={rangeEnd}
+                                            min={rangeStart || undefined}
+                                            onChange={(e) => { if (e.target.value) { setRangeEnd(e.target.value); pg.resetPage(); } }}
+                                            className="block w-full px-2.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-4 focus:ring-teal-500/5 focus:border-teal-500 transition-all text-slate-700 cursor-pointer"
+                                        />
                                     </div>
-                                </div>
+                                ) : (
+                                    <div className="relative">
+                                        <input
+                                            type={periodMode === 'month' ? 'month' : 'date'}
+                                            value={periodMode === 'month' ? periodMonth : dayDate}
+                                            onChange={(e) => {
+                                                if (!e.target.value) return;
+                                                if (periodMode === 'month') setPeriodMonth(e.target.value);
+                                                else setDayDate(e.target.value);
+                                                pg.resetPage();
+                                            }}
+                                            className="block w-full pl-9 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-4 focus:ring-teal-500/5 focus:border-teal-500 transition-all text-slate-700 cursor-pointer"
+                                        />
+                                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                                            <Calendar className="h-4 w-4" />
+                                        </div>
+                                    </div>
+                                )}
                             </div>
                         </div>
 
                         {/* Reset filters link */}
-                        {(searchQuery || filterStatus !== 'all' || startDate || endDate) && (
+                        {(searchQuery || filterStatus !== 'all' || !periodIsDefault) && (
                             <div className="flex justify-end pt-1">
                                 <button
                                     type="button"
@@ -553,7 +712,91 @@ export default function UnitSerahTerima() {
                             </p>
                         </div>
                     ) : (
-                        <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden transition-all duration-300 hover:shadow-md">
+                        <>
+                        {/* Smartphone: kartu */}
+                        <div className="md:hidden space-y-3">
+                            {transactions.map((tx, index) => {
+                                const { isDone, hasShortage, pickupLabel, status, kgInfo, valetName, staffName } = txListView(tx);
+                                return (
+                                    <div
+                                        key={tx.id}
+                                        onClick={() => openDetailPage(tx.id)}
+                                        className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 active:bg-teal-50/40 transition cursor-pointer"
+                                    >
+                                        <div className="flex items-start justify-between gap-3">
+                                            <div className="min-w-0">
+                                                <p className="text-[10px] font-semibold text-slate-400 tabular-nums">#{(pg.pagination.page - 1) * pg.pagination.limit + index + 1}</p>
+                                                <p className="font-bold text-slate-900 whitespace-nowrap">{tx.form_number}</p>
+                                                {tx.first_actor_role === 'rs' && <p className="text-[10px] font-bold text-violet-600">Dibuka Tim Linen RS</p>}
+                                                <p className="text-xs text-slate-400 whitespace-nowrap">{pickupLabel}</p>
+                                                {kgInfo && <p className="mt-0.5 text-xs font-medium text-slate-500">{kgInfo}</p>}
+                                            </div>
+                                            <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 ring-inset whitespace-nowrap ${status.cls}`}>
+                                                <span className={`h-1.5 w-1.5 rounded-full ${status.dot}`} />
+                                                {status.label}
+                                            </span>
+                                        </div>
+
+                                        <div className="mt-3 grid grid-cols-2 gap-3 text-xs">
+                                            <div className="flex items-center gap-2 min-w-0">
+                                                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-teal-100 text-[10px] font-bold text-teal-700">{initialsOf(valetName)}</span>
+                                                <div className="min-w-0">
+                                                    <p className="text-[9px] font-semibold uppercase tracking-wider text-slate-400">Valet IKM</p>
+                                                    <p className="font-semibold text-slate-800 truncate">{valetName || '—'}</p>
+                                                </div>
+                                            </div>
+                                            <div className="flex items-center gap-2 min-w-0">
+                                                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-sky-100 text-[10px] font-bold text-sky-700">{initialsOf(staffName)}</span>
+                                                <div className="min-w-0">
+                                                    <p className="text-[9px] font-semibold uppercase tracking-wider text-slate-400">Petugas RS</p>
+                                                    <p className="font-semibold text-slate-800 truncate">{staffName || '—'}</p>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <div className="mt-3 flex items-center justify-between gap-3 border-t border-slate-100 pt-3">
+                                            <div className="flex items-center gap-4">
+                                                <div>
+                                                    <p className="text-[9px] font-semibold uppercase tracking-wider text-slate-400">Kotor</p>
+                                                    <p className="text-base font-bold text-slate-900 tabular-nums">{tx.total_qty_kotor}</p>
+                                                </div>
+                                                <div>
+                                                    <p className="text-[9px] font-semibold uppercase tracking-wider text-slate-400">Bersih</p>
+                                                    {isDone ? (
+                                                        <p className={`text-base font-bold tabular-nums ${hasShortage ? 'text-rose-600' : 'text-teal-700'}`}>{tx.total_qty_bersih}</p>
+                                                    ) : (
+                                                        <p className="text-base font-bold text-slate-300">—</p>
+                                                    )}
+                                                </div>
+                                            </div>
+                                            <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => handleDownloadExcel(e, tx)}
+                                                    disabled={downloadingTxId === tx.id}
+                                                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 active:scale-95 cursor-pointer disabled:opacity-50"
+                                                >
+                                                    {downloadingTxId === tx.id ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                                                    Excel
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => handleDownloadPdf(e, tx)}
+                                                    disabled={downloadingPdfTxId === tx.id}
+                                                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 active:scale-95 cursor-pointer disabled:opacity-50"
+                                                >
+                                                    {downloadingPdfTxId === tx.id ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <FileText className="h-3.5 w-3.5" />}
+                                                    PDF
+                                                </button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+
+                        {/* Desktop/tablet: tabel */}
+                        <div className="hidden md:block bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden transition-all duration-300 hover:shadow-md">
                             <div className="overflow-x-auto">
                                 <table className="w-full text-sm border-collapse">
                                     <colgroup>
@@ -580,22 +823,7 @@ export default function UnitSerahTerima() {
                                     </thead>
                                     <tbody className="divide-y divide-slate-100 text-slate-700">
                                         {transactions.map((tx, index) => {
-                                            const totalShortage = Math.max(0, parseInt(tx.total_qty_kotor || 0) - parseInt(tx.total_qty_bersih || 0));
-                                            const isDone = tx.status === 'SELESAI';
-                                            const hasShortage = isDone && totalShortage > 0;
-                                            const pickupAt = tx.pickup_date ? new Date(tx.pickup_date) : null;
-                                            const pickupLabel = pickupAt
-                                                ? pickupAt.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) + ' · ' +
-                                                  pickupAt.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }).replace(':', '.')
-                                                : '—';
-                                            const status = !isDone
-                                                ? { label: 'Proses', dot: 'bg-amber-500', cls: 'bg-amber-50 text-amber-700 ring-amber-200' }
-                                                : hasShortage
-                                                    ? { label: `Kurang ${totalShortage}`, dot: 'bg-rose-500', cls: 'bg-rose-50 text-rose-700 ring-rose-200' }
-                                                    : { label: 'Selesai', dot: 'bg-emerald-500', cls: 'bg-emerald-50 text-emerald-700 ring-emerald-200' };
-                                            const initialsOf = (name) => (name ? name.split(' ').filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() : '?');
-                                            const valetName = tx.user_pickup_name || '';
-                                            const staffName = tx.hospital_staff_pickup || '';
+                                            const { isDone, hasShortage, pickupLabel, status, valetName, staffName } = txListView(tx);
                                 
                                             return (
                                                 <tr
@@ -607,7 +835,8 @@ export default function UnitSerahTerima() {
                                                         {(pg.pagination.page - 1) * pg.pagination.limit + index + 1}
                                                     </td>
                                                     <td className="py-4 px-4">
-                                                        <div className="font-bold text-slate-900 group-hover:text-teal-700 transition-colors">{tx.form_number}</div>
+                                                        <div className="font-bold text-slate-900 group-hover:text-teal-700 transition-colors whitespace-nowrap">{tx.form_number}</div>
+                                                        {tx.first_actor_role === 'rs' && <div className="text-[10px] font-bold text-violet-600">Dibuka Tim Linen RS</div>}
                                                         <div className="mt-0.5 text-xs text-slate-400 whitespace-nowrap">{pickupLabel}</div>
                                                         {(tx.total_kg_valet != null || Number(tx.is_express) === 1) && (
                                                             <div className="mt-1 text-xs font-medium text-slate-500">
@@ -688,6 +917,7 @@ export default function UnitSerahTerima() {
                                 </table>
                             </div>
                         </div>
+                        </>
                     )}
                     {!loadingHistory && (
                         <Pagination pagination={pg.pagination} shown={transactions.length} pageSize={pg.pageSize} onChange={pg.goTo} onPageSizeChange={pg.setPageSize} />
@@ -1124,7 +1354,9 @@ export default function UnitSerahTerima() {
                                                                                     <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{label}</span>
                                                                                     {s?.complete
                                                                                         ? <span className="text-[10px] font-bold text-emerald-700">✓ TTD</span>
-                                                                                        : <span className="text-[10px] font-bold text-rose-600">Belum TTD</span>}
+                                                                                        : s?.signature_nurse
+                                                                                            ? <span className="text-[10px] font-bold text-amber-600">Menunggu Valet</span>
+                                                                                            : <span className="text-[10px] font-bold text-rose-600">Belum TTD</span>}
                                                                                 </div>
                                                                                 {s?.complete ? (
                                                                                     <>
@@ -1139,9 +1371,34 @@ export default function UnitSerahTerima() {
                                                                                         <p className="text-[11px] font-semibold text-slate-700 truncate" title={s.nurse_name}>{s.nurse_name}</p>
                                                                                         {s.signed_at && <p className="text-[10px] text-slate-400">{new Date(s.signed_at).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</p>}
                                                                                     </>
-                                                                                ) : (
-                                                                                    <p className="text-[11px] italic text-slate-400">Perawat unit belum menandatangani.</p>
-                                                                                )}
+                                                                                ) : s?.signature_nurse ? (
+                                                                                    <>
+                                                                                        <div className="flex flex-col items-center rounded-lg border border-slate-200 bg-white p-1.5">
+                                                                                            <span className="text-[9px] font-bold uppercase text-slate-400">Perawat</span>
+                                                                                            <img src={s.signature_nurse} alt="Perawat" className="h-10 object-contain" />
+                                                                                        </div>
+                                                                                        <p className="text-[11px] font-semibold text-slate-700 truncate" title={s.nurse_name}>{s.nurse_name}</p>
+                                                                                        <p className="text-[10px] text-amber-700">Menunggu TTD Valet IKM.</p>
+                                                                                    </>
+                                                                                ) : (() => {
+                                                                                    // TTD bisa langsung dari akun unit: pickup sebelum TTD akhir pickup, delivery sesudahnya
+                                                                                    const t = editingTransaction.transaction;
+                                                                                    const pickupFinal = !!(t.signature_valet_pickup && t.signature_hospital_pickup);
+                                                                                    const canSign = t.status === 'PROSES' && (stage === 'pickup' ? !pickupFinal : pickupFinal);
+                                                                                    return canSign ? (
+                                                                                        <button
+                                                                                            type="button"
+                                                                                            onClick={() => setSignTarget({ room: r, stage })}
+                                                                                            className="w-full rounded-lg bg-gradient-to-r from-[#126776] to-[#1ea59e] px-3 py-2 text-[11px] font-bold text-white hover:opacity-90 cursor-pointer"
+                                                                                        >
+                                                                                            TTD Sekarang
+                                                                                        </button>
+                                                                                    ) : (
+                                                                                        <p className="text-[11px] italic text-slate-400">
+                                                                                            {stage === 'delivery' && t.status === 'PROSES' ? 'Menunggu pengambilan kotor selesai.' : 'Perawat unit belum menandatangani.'}
+                                                                                        </p>
+                                                                                    );
+                                                                                })()}
                                                                             </div>
                                                                         );
                                                                     })}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
+import ModalPortal from '../../../components/ModalPortal';
 import {
   Building, Search, ArrowLeft, Database, AlertTriangle, CheckCircle2,
   Layers, RefreshCw, Home, Compass, ChevronRight, X
@@ -1041,7 +1042,7 @@ export default function UnitDashboard() {
 
       {/* Details Modal */}
       {selectedLinenDetail && (
-        <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <ModalPortal><div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-[9999] overscroll-contain flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-5xl w-full shadow-2xl overflow-hidden border border-slate-100 flex flex-col max-h-[85vh] animate-[fadeIn_0.2s_ease-out]">
 
             {/* Modal Header */}
@@ -1255,7 +1256,7 @@ export default function UnitDashboard() {
             </div>
 
           </div>
-        </div>
+        </div></ModalPortal>
       )}
 
       {/* Smart Terpakai Update Modal */}
@@ -1330,7 +1331,7 @@ export default function UnitDashboard() {
         const isDirtyTarget = updateTarget === 'dirty';
 
         return (
-          <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <ModalPortal><div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-[9999] overscroll-contain flex items-center justify-center p-4">
             <div className="bg-white rounded-3xl max-w-md w-full shadow-2xl overflow-hidden border border-slate-100 flex flex-col animate-[fadeIn_0.2s_ease-out]">
 
               {/* Header */}
@@ -1510,13 +1511,13 @@ export default function UnitDashboard() {
               </div>
 
             </div>
-          </div>
+          </div></ModalPortal>
         );
       })()}
 
       {/* Linen Transit Transfer Modal */}
       {showTransferModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-[fadeIn_0.2s_ease-out]">
+        <ModalPortal><div className="fixed inset-0 z-[9999] overscroll-contain flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-[fadeIn_0.2s_ease-out]">
           <div className="bg-white rounded-3xl shadow-2xl border border-slate-100 max-w-5xl w-full flex flex-col max-h-[85vh] overflow-hidden">
             {/* Header */}
             <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between">
@@ -1805,7 +1806,7 @@ export default function UnitDashboard() {
             )}
 
           </div>
-        </div>
+        </div></ModalPortal>
       )}
 
       {/* Discard Modal Inputs Confirm */}

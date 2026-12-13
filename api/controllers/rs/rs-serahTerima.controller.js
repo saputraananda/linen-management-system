@@ -81,7 +81,8 @@ export const getTransactions = async (req, res) => {
         CASE WHEN t.total_kg_valet IS NULL THEN NULL ELSE t.total_kg_valet + COALESCE(h.kg_agreement, 0) END AS kg_total,
         (SELECT COUNT(*) FROM tr_linen_transaction_detail d WHERE d.transaction_id = t.id) as total_items,
         (SELECT COALESCE(SUM(qty_kotor), 0) FROM tr_linen_transaction_detail d WHERE d.transaction_id = t.id) as total_qty_kotor,
-        (SELECT COALESCE(SUM(qty_bersih), 0) FROM tr_linen_transaction_detail d WHERE d.transaction_id = t.id) as total_qty_bersih`;
+        (SELECT COALESCE(SUM(qty_bersih), 0) FROM tr_linen_transaction_detail d WHERE d.transaction_id = t.id) as total_qty_bersih,
+        (SELECT a.role FROM tr_linen_transaction_audit a WHERE a.transaction_id = t.id ORDER BY a.id LIMIT 1) AS first_actor_role`;
     // Bagian FROM ... WHERE dipakai bersama oleh COUNT(*) dan query data
     let query = `
       FROM tr_linen_transaction t

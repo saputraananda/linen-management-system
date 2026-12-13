@@ -1,5 +1,7 @@
 import { useEffect, useState, useRef } from 'react';
 import axios from 'axios';
+import { createPortal } from 'react-dom';
+import useBodyScrollLock from '../../../utils/useBodyScrollLock';
 import {
   FileText, Search, Calendar, CheckCircle2,
   AlertTriangle, ArrowLeft, RefreshCw, PlusCircle,
@@ -11,6 +13,7 @@ import RoomStatusSelect from './RoomStatusSelect';
 import PrintNotaSerahTerima from './PrintNotaSerahTerima';
 import OwnershipBadge from '../../../components/OwnershipBadge';
 import ConfirmDialog from '../../../components/ConfirmDialog';
+import AlertDialog from '../../../components/AlertDialog';
 import Pagination from '../../../components/Pagination';
 import usePaging from '../../../utils/usePaging';
 import { socket } from '../../../utils/socket';
@@ -32,7 +35,19 @@ const toTitleCase = (str) => {
 };
 
 // Signature Input sub-component supporting Canvas pen drawing and photo upload
-const SignatureInput = ({ title, value, onChange, isEditable, name }) => {
+// Teks riwayat TTD per unit (TTD_UNIT / BATAL_TTD_UNIT)
+const roomSignAuditText = (log) => {
+  let v = log.new_values;
+  if (typeof v === 'string') { try { v = JSON.parse(v); } catch { v = null; } }
+  if (!v) return 'TTD per unit';
+  const where = `${v.room_name || 'Ruangan'} (${v.stage_label || v.stage || ''})`;
+  if (log.action === 'BATAL_TTD_UNIT') return `Membuka TTD ${where} untuk diedit (TTD dihapus, wajib TTD ulang)`;
+  if (v.signed === 'perawat') return `TTD perawat ${where}: ${v.nurse_name || '-'} · menunggu TTD valet`;
+  if (v.signed === 'valet') return `TTD valet ${where}: ${v.valet_name || '-'} (melengkapi TTD perawat ${v.nurse_name || '-'})`;
+  return `TTD ${where}: perawat ${v.nurse_name || '-'} · valet ${v.valet_name || '-'}`;
+};
+
+export const SignatureInput = ({ title, value, onChange, isEditable, name }) => {
   const [mode, setMode] = useState('draw'); // 'draw' | 'upload'
   const canvasRef = useRef(null);
   const [isDrawing, setIsDrawing] = useState(false);
@@ -213,10 +228,22 @@ const SignatureInput = ({ title, value, onChange, isEditable, name }) => {
   );
 };
 
-export default function SerahTerima() {
-  const [activeTab, setActiveTab] = useState('history'); // 'history' | 'form'
-  const [hospitalId, setHospitalId] = useState(sessionStorage.getItem('valet_hospital_id') || '');
-  const [hospitalName, setHospitalName] = useState(sessionStorage.getItem('valet_hospital_name') || '');
+export default function SerahTerima({ rsMode = false, embedded = false, openTxId = null, forceNew = false, onClose = null } = {}) {
+  // embedded: dipasang di dalam halaman lain (Serah Terima Tim Linen RS) tanpa tab Riwayat.
+  // Pilihan formulir hari ini (Lanjutkan / Formulir Baru) ada di halaman induk: openTxId → lanjutkan formulir itu,
+  // tanpa openTxId → formulir baru (forceNew bila dipilih "Formulir Baru"). Kembali ke daftar memanggil onClose.
+  // rsMode: formulir yang sama dipakai Tim Linen RS (RS dikunci ke akun login, Valet IKM dipilih manual)
+  const API = rsMode ? '/api/rs/form' : '/api/ikm';
+  const sessHospitalId = () => (rsMode ? localStorage.getItem('employeeId') : sessionStorage.getItem('valet_hospital_id')) || '';
+  const sessHospitalName = () => (rsMode ? localStorage.getItem('fullName') : sessionStorage.getItem('valet_hospital_name')) || '';
+  const selfEmployeeId = () => (rsMode ? '' : localStorage.getItem('employeeId')) || '';
+  const selfName = () => (rsMode ? '' : (localStorage.getItem('fullName') || localStorage.getItem('username'))) || '';
+
+  const [activeTab, setActiveTab] = useState(embedded ? 'form' : 'history'); // 'history' | 'form'
+  const [booting, setBooting] = useState(embedded && !!openTxId);
+  const [linensLoaded, setLinensLoaded] = useState(false); // embedded: formulir dibuka setelah daftar linen siap
+  const [hospitalId, setHospitalId] = useState(sessHospitalId());
+  const [hospitalName, setHospitalName] = useState(sessHospitalName());
   const [billingByKg, setBillingByKg] = useState(0);
   const [allowExpress, setAllowExpress] = useState(0);
   const [kgAgreement, setKgAgreement] = useState(null);
@@ -232,8 +259,9 @@ export default function SerahTerima() {
   // Satu formulir induk per hari: isian yang terakhir dimuat dari server (dasar deteksi ruangan yang diubah
   // perangkat ini) dan modal "Lanjutkan formulir / Formulir Baru".
   const [pickupBaseline, setPickupBaseline] = useState({}); // { linenId: { roomKey: { q, n } } }
-  const [forceNewForm, setForceNewForm] = useState(false);
+  const [forceNewForm, setForceNewForm] = useState(embedded && !!forceNew);
   const [dayFormsModal, setDayFormsModal] = useState({ show: false, mode: 'start', forms: [], retry: null });
+  useBodyScrollLock(dayFormsModal.show);
 
   // TTD Serah Terima per Unit (ruangan): Valet + Perawat Unit per ruangan, sebelum TTD akhir Tim Linen RS
   const [requireUnitSignature, setRequireUnitSignature] = useState(0);
@@ -246,8 +274,8 @@ export default function SerahTerima() {
   const [signingRoom, setSigningRoom] = useState(false);
 
   // Keep hospitalId and hospitalName in sync with sessionStorage in case of client-side navigation transitions
-  const currentSessionHospitalId = sessionStorage.getItem('valet_hospital_id') || '';
-  const currentSessionHospitalName = sessionStorage.getItem('valet_hospital_name') || '';
+  const currentSessionHospitalId = sessHospitalId();
+  const currentSessionHospitalName = sessHospitalName();
 
   if (currentSessionHospitalId !== hospitalId) {
     setHospitalId(currentSessionHospitalId);
@@ -266,7 +294,7 @@ export default function SerahTerima() {
 
   // History tab states
   const [transactions, setTransactions] = useState([]);
-  const [loadingHistory, setLoadingHistory] = useState(!!sessionStorage.getItem('valet_hospital_id'));
+  const [loadingHistory, setLoadingHistory] = useState(!!sessHospitalId());
   const [searchQuery, setSearchQuery] = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
   const [startDate, setStartDate] = useState('');
@@ -279,9 +307,9 @@ export default function SerahTerima() {
   const [selectedRoomId, setSelectedRoomId] = useState('');
   const isRoomLocked = selectedRoomId && savedRooms.includes(selectedRoomId.toString());
   const [loadingLinens, setLoadingLinens] = useState(false);
-  const [userPickup, setUserPickup] = useState(localStorage.getItem('employeeId') || '');
+  const [userPickup, setUserPickup] = useState(selfEmployeeId());
   const [userPickupName, setUserPickupName] = useState(
-    localStorage.getItem('fullName') || localStorage.getItem('username') || ''
+    selfName()
   );
   const [pickupDate, setPickupDate] = useState(
     new Date(new Date().getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)
@@ -354,6 +382,7 @@ export default function SerahTerima() {
 
   // Push a browser history entry each time the view changes so the browser back button works correctly
   useEffect(() => {
+    if (embedded) return;
     let viewKey;
     if (editingTransaction) {
       viewKey = `edit-${editingTransaction.transaction?.id}`;
@@ -371,6 +400,7 @@ export default function SerahTerima() {
 
   // Handle browser back button — navigate within the component instead of leaving the page
   useEffect(() => {
+    if (embedded) return undefined;
     const handlePopState = (event) => {
       const view = event.state?.serahTerimaView;
       if (!view) return;
@@ -401,7 +431,7 @@ export default function SerahTerima() {
     setLoadingEmployees(true);
     try {
       const token = localStorage.getItem('token');
-      const { data } = await axios.get('/api/ikm/employees', {
+      const { data } = await axios.get(`${API}/employees`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       if (data?.success) {
@@ -617,7 +647,7 @@ export default function SerahTerima() {
     fetchEmployees();
     if (hospitalId) {
       fetchHospitalInfo();
-      fetchHistory();
+      if (!embedded) fetchHistory(); // embedded: daftar ada di halaman induk
       fetchHospitalLinens();
       fetchRoomNurses();
     }
@@ -662,7 +692,7 @@ export default function SerahTerima() {
   const fetchHospitalInfo = async () => {
     try {
       const token = localStorage.getItem('token');
-      const { data } = await axios.get(`/api/ikm/dashboard-data?hospitalId=${hospitalId}&all=1`, {
+      const { data } = await axios.get(`${API}/dashboard-data?hospitalId=${hospitalId}&all=1`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       if (data?.success) {
@@ -681,7 +711,7 @@ export default function SerahTerima() {
   const fetchRoomNurses = async () => {
     try {
       const token = localStorage.getItem('token');
-      const { data } = await axios.get(`/api/ikm/room-nurses?hospitalId=${hospitalId}`, {
+      const { data } = await axios.get(`${API}/room-nurses?hospitalId=${hospitalId}`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       if (data?.success) setRoomNurses(data.data || {});
@@ -694,7 +724,7 @@ export default function SerahTerima() {
   const refreshRoomSign = async (txId, stage) => {
     try {
       const token = localStorage.getItem('token');
-      const { data } = await axios.get(`/api/ikm/transactions/${txId}`, {
+      const { data } = await axios.get(`${API}/transactions/${txId}`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       if (!data?.success) return;
@@ -768,7 +798,7 @@ export default function SerahTerima() {
   const reloadPickup = async (txId, keepRooms = new Set()) => {
     try {
       const token = localStorage.getItem('token');
-      const { data } = await axios.get(`/api/ikm/transactions/${txId}`, { headers: { Authorization: `Bearer ${token}` } });
+      const { data } = await axios.get(`${API}/transactions/${txId}`, { headers: { Authorization: `Bearer ${token}` } });
       if (data?.success) applyPickupFromServer(data.data, keepRooms);
     } catch (err) {
       console.error('Error reloading pickup form:', err);
@@ -816,7 +846,7 @@ export default function SerahTerima() {
   const reloadDelivery = async (txId, keepRooms = new Set()) => {
     try {
       const token = localStorage.getItem('token');
-      const { data } = await axios.get(`/api/ikm/transactions/${txId}`, { headers: { Authorization: `Bearer ${token}` } });
+      const { data } = await axios.get(`${API}/transactions/${txId}`, { headers: { Authorization: `Bearer ${token}` } });
       if (data?.success) applyDeliveryFromServer(data.data, keepRooms);
     } catch (err) {
       console.error('Error reloading delivery form:', err);
@@ -827,7 +857,7 @@ export default function SerahTerima() {
   const checkDayForms = async () => {
     try {
       const token = localStorage.getItem('token');
-      const { data } = await axios.get(`/api/ikm/transactions-day?hospitalId=${hospitalId}&date=${todayLocal()}`, {
+      const { data } = await axios.get(`${API}/transactions-day?hospitalId=${hospitalId}&date=${todayLocal()}`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       if (data?.success && data.data.length) {
@@ -842,7 +872,7 @@ export default function SerahTerima() {
     setLoadingHistory(true);
     try {
       const token = localStorage.getItem('token');
-      let url = `/api/ikm/transactions?hospitalId=${hospitalId}`;
+      let url = `${API}/transactions?hospitalId=${hospitalId}`;
       if (startDate) url += `&startDate=${startDate}`;
       if (endDate) url += `&endDate=${endDate}`;
       if (filterStatus !== 'all') url += `&status=${filterStatus}`;
@@ -867,7 +897,7 @@ export default function SerahTerima() {
     setLoadingLinens(true);
     try {
       const token = localStorage.getItem('token');
-      const { data } = await axios.get(`/api/ikm/dashboard-data?hospitalId=${hospitalId}&all=1`, {
+      const { data } = await axios.get(`${API}/dashboard-data?hospitalId=${hospitalId}&all=1`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       if (data?.success) {
@@ -889,13 +919,16 @@ export default function SerahTerima() {
           initialQtys[item.id] = '';
           initialNotes[item.id] = '';
         });
-        setKotorQuantities(initialQtys);
-        setItemNotes(initialNotes);
+        // embedded: daftar linen bisa selesai dimuat setelah formulir lanjutan dibuka (mis. dimuat dua kali),
+        // jadi isian yang sudah ada dipertahankan; hanya linen yang belum punya isian diberi nilai kosong.
+        setKotorQuantities(prev => (embedded ? { ...initialQtys, ...prev } : initialQtys));
+        setItemNotes(prev => (embedded ? { ...initialNotes, ...prev } : initialNotes));
       }
     } catch (err) {
       console.error('Error fetching linens:', err);
     } finally {
       setLoadingLinens(false);
+      setLinensLoaded(true);
     }
   };
 
@@ -954,6 +987,12 @@ export default function SerahTerima() {
       }
     });
 
+    if (!userPickup) {
+      setErrorMsg('Pilih nama Valet IKM terlebih dahulu.');
+      showAlert('Pilih nama Valet IKM terlebih dahulu.');
+      return null;
+    }
+
     if (activeDetails.length === 0) {
       setErrorMsg('Harap isi jumlah "Kotor" minimal untuk 1 jenis linen.');
       showAlert('Harap isi jumlah "Kotor" minimal untuk 1 jenis linen.');
@@ -969,7 +1008,7 @@ export default function SerahTerima() {
     setSubmittingNew(true);
     try {
       const token = localStorage.getItem('token');
-      const { data } = await axios.post('/api/ikm/transactions', {
+      const { data } = await axios.post(`${API}/transactions`, {
         id: txIdToSave,
         scopeRoomIds,
         roomOnly: !!(txIdToSave && roomOnly),
@@ -1006,8 +1045,8 @@ export default function SerahTerima() {
           setTemporaryTxId(null);
           setPickupRoomSign(null);
           setPickupBaseline({});
-          setUserPickup(localStorage.getItem('employeeId') || '');
-          setUserPickupName(localStorage.getItem('fullName') || localStorage.getItem('username') || '');
+          setUserPickup(selfEmployeeId());
+          setUserPickupName(selfName());
           setNotes('');
           setHospitalStaffPickup('');
           setHospitalAssistantPickup('');
@@ -1084,7 +1123,7 @@ export default function SerahTerima() {
   const handleOpenEdit = async (tx) => {
     try {
       const token = localStorage.getItem('token');
-      const { data } = await axios.get(`/api/ikm/transactions/${tx.id}`, {
+      const { data } = await axios.get(`${API}/transactions/${tx.id}`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       if (data?.success) {
@@ -1157,10 +1196,10 @@ export default function SerahTerima() {
           // Normal Day 2 update bersih view
           setEditingTransaction(fullTx);
           // Petugas pengirim default = valet yang sedang login (tetap bisa diganti)
-          setUserDelivery(fullTx.transaction.user_delivery || localStorage.getItem('employeeId') || '');
+          setUserDelivery(fullTx.transaction.user_delivery || selfEmployeeId());
           setUserDeliveryName(fullTx.transaction.user_delivery
             ? (fullTx.transaction.user_delivery_name || '')
-            : (localStorage.getItem('fullName') || localStorage.getItem('username') || ''));
+            : (selfName()));
           setEditNotes(fullTx.transaction.notes_delivery || '');
           setHospitalStaffPickup(fullTx.transaction.hospital_staff_pickup || '');
           setHospitalStaffDelivery(fullTx.transaction.hospital_staff_delivery || '');
@@ -1246,6 +1285,12 @@ export default function SerahTerima() {
       }
     }
 
+    if (!userDelivery) {
+      setErrorMsg('Pilih nama Valet IKM (pengirim) terlebih dahulu.');
+      showAlert('Pilih nama Valet IKM (pengirim) terlebih dahulu.');
+      return false;
+    }
+
     setSubmittingEdit(true);
 
     const activeDetails = editingTransaction.details.map(item => {
@@ -1269,7 +1314,7 @@ export default function SerahTerima() {
       const isProses = editingTransaction.transaction.status === 'PROSES';
       const scopeRoomIds = !isProses ? undefined
         : (roomOnly ? [selectedRoomId ? String(selectedRoomId) : 'all'] : deliveryDirtyRooms());
-      const { data } = await axios.put(`/api/ikm/transactions/${editingTransaction.transaction.id}`, {
+      const { data } = await axios.put(`${API}/transactions/${editingTransaction.transaction.id}`, {
         scopeRoomIds,
         roomOnly: isProses && roomOnly,
         deliveryDate: deliveryDate.replace('T', ' ') + ':00',
@@ -1295,17 +1340,17 @@ export default function SerahTerima() {
       if (data?.success) {
         setSavedRooms([]);
         if (data.isTemporary) {
-          const { data: detailData } = await axios.get(`/api/ikm/transactions/${editingTransaction.transaction.id}`, {
+          const { data: detailData } = await axios.get(`${API}/transactions/${editingTransaction.transaction.id}`, {
             headers: { Authorization: `Bearer ${token}` }
           });
           if (detailData?.success) {
             const fullTx = detailData.data;
             setEditingTransaction(fullTx);
             // Petugas pengirim default = valet yang sedang login (tetap bisa diganti)
-          setUserDelivery(fullTx.transaction.user_delivery || localStorage.getItem('employeeId') || '');
+          setUserDelivery(fullTx.transaction.user_delivery || selfEmployeeId());
             setUserDeliveryName(fullTx.transaction.user_delivery
             ? (fullTx.transaction.user_delivery_name || '')
-            : (localStorage.getItem('fullName') || localStorage.getItem('username') || ''));
+            : (selfName()));
             setEditNotes(fullTx.transaction.notes_delivery || '');
             setHospitalStaffPickup(fullTx.transaction.hospital_staff_pickup || '');
             setHospitalStaffDelivery(fullTx.transaction.hospital_staff_delivery || '');
@@ -1365,9 +1410,14 @@ export default function SerahTerima() {
   // Simpan isian ruangan yang sedang dipilih, lalu (bila diisi) simpan TTD Valet + Perawat Unit ruangan itu
   const handleSaveAndSignRoom = async () => {
     const stage = editingTransaction ? 'delivery' : 'pickup';
+    // Perawat sudah TTD dari akun unit: valet cukup melengkapi TTD valet
+    const signState = roomSignOf(stage === 'pickup' ? pickupRoomSign : editingTransaction?.roomSign, selectedRoomId)?.[stage];
+    const nurseDone = !!(signState && !signState.complete && signState.signature_nurse);
     const wantsSign = !!(unitSigNurse || unitSigValet);
-    if (wantsSign && (!unitNurseName.trim() || !unitSigNurse || !unitSigValet)) {
-      showAlert('Lengkapi nama perawat unit, TTD perawat unit, dan TTD valet untuk ruangan ini.', 'TTD Unit Belum Lengkap');
+    if (wantsSign && (nurseDone ? !unitSigValet : (!unitNurseName.trim() || !unitSigNurse || !unitSigValet))) {
+      showAlert(nurseDone
+        ? 'Perawat unit sudah TTD. Lengkapi TTD valet untuk ruangan ini.'
+        : 'Lengkapi nama perawat unit, TTD perawat unit, dan TTD valet untuk ruangan ini.', 'TTD Unit Belum Lengkap');
       return;
     }
     setSigningRoom(true);
@@ -1384,10 +1434,10 @@ export default function SerahTerima() {
         return;
       }
       const token = localStorage.getItem('token');
-      const { data } = await axios.put(`/api/ikm/transactions/${txId}/rooms/${selectedRoomId}/sign`, {
+      const { data } = await axios.put(`${API}/transactions/${txId}/rooms/${selectedRoomId}/sign`, {
         stage,
-        nurseName: unitNurseName,
-        signatureNurse: unitSigNurse,
+        nurseName: nurseDone ? undefined : unitNurseName,
+        signatureNurse: nurseDone ? undefined : unitSigNurse,
         signatureValet: unitSigValet,
         // Petugas IKM ruangan ini (bisa berbeda per ruangan)
         valetId: parseInt(stage === 'pickup' ? userPickup : userDelivery) || null
@@ -1724,10 +1774,12 @@ export default function SerahTerima() {
     : [];
   const selectedRoomNeedsSign = !!selectedRoomId && !gudangRoomIds.has(String(selectedRoomId));
   // Ruangan yang sudah TTD Valet + Perawat Unit terkunci; dibuka lewat tombol Edit (TTD dihapus, wajib TTD ulang)
+  // Ruangan terkunci sejak perawat TTD (TTD valet boleh menyusul)
+  const signLocks = (s) => !!(s?.complete || s?.signature_nurse);
   const pickupRoomLocked = pickupUnitSignMode && selectedRoomNeedsSign
-    && !!roomSignOf(pickupRoomSign, selectedRoomId)?.pickup?.complete;
+    && signLocks(roomSignOf(pickupRoomSign, selectedRoomId)?.pickup);
   const isDeliveryRoomLocked = (roomId) => deliveryUnitSignMode && editingTransaction?.transaction?.status === 'PROSES'
-    && !!roomSignOf(editingTransaction.roomSign, roomId)?.delivery?.complete;
+    && signLocks(roomSignOf(editingTransaction.roomSign, roomId)?.delivery);
   const deliveryRoomLocked = selectedRoomNeedsSign && isDeliveryRoomLocked(selectedRoomId);
 
   // Ganti ruangan: kosongkan kanvas TTD unit dan isi nama perawat (TTD sebelumnya atau akun perawat ruangan itu)
@@ -1905,6 +1957,8 @@ export default function SerahTerima() {
     const existing = roomSignOf(state, selectedRoomId)?.[stage];
     const nurses = roomNurses[String(selectedRoomId)] || [];
     const valetName = stage === 'pickup' ? userPickupName : userDeliveryName;
+    // Perawat sudah TTD dari akun unit, tinggal TTD valet
+    const nurseDone = !!(existing && !existing.complete && existing.signature_nurse);
     const fmtTime = (v) => (v ? new Date(v).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
     return (
       <div className="bg-slate-50 p-5 rounded-2xl border border-slate-150 space-y-4">
@@ -1920,6 +1974,10 @@ export default function SerahTerima() {
           {existing?.complete ? (
             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
               <CheckCircle2 className="h-3.5 w-3.5" /> Sudah TTD
+            </span>
+          ) : nurseDone ? (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+              Perawat sudah TTD · menunggu TTD Valet
             </span>
           ) : (
             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
@@ -1955,6 +2013,23 @@ export default function SerahTerima() {
         )}
 
         {!existing?.complete && (<>
+        {nurseDone && (
+          <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-amber-50/60 border border-amber-200">
+            <p className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-800">
+              <Lock className="h-3.5 w-3.5" />
+              Jumlah ruangan ini terkunci sejak perawat TTD. Lengkapi TTD valet di bawah.
+            </p>
+            <button
+              type="button"
+              onClick={() => handleUnlockRoom(stage)}
+              disabled={signingRoom}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-amber-300 bg-white text-amber-800 hover:bg-amber-100 text-xs font-semibold transition cursor-pointer disabled:opacity-60"
+            >
+              <Unlock className="h-3.5 w-3.5" /> Edit Ruangan Ini
+            </button>
+          </div>
+        )}
+        {!nurseDone && (
         <div className="space-y-1.5">
           <label className="block text-xs font-semibold text-slate-400 uppercase tracking-widest">
             Nama Perawat Unit <span className="text-rose-500 font-bold">*</span>
@@ -1977,6 +2052,7 @@ export default function SerahTerima() {
             <p className="text-[10px] text-slate-400">Terisi otomatis dari akun perawat unit ini; boleh diubah.</p>
           )}
         </div>
+        )}
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <SignatureInput
@@ -1987,6 +2063,16 @@ export default function SerahTerima() {
             isEditable={true}
             name={valetName}
           />
+          {nurseDone ? (
+            <div className="border border-emerald-200 rounded-xl p-4 bg-emerald-50/40 space-y-2 flex flex-col">
+              <span className="text-xs font-bold text-slate-700">Tanda Tangan Perawat Unit</span>
+              <div className="flex-1 flex items-center justify-center rounded-lg border border-slate-200 bg-white p-3 min-h-[150px]">
+                <img src={existing.signature_nurse} alt="TTD Perawat Unit" className="max-h-[120px] object-contain" />
+              </div>
+              <p className="text-center text-[11px] font-bold text-[#126776]">({toTitleCase(existing.nurse_name || '')})</p>
+              <p className="text-center text-[10px] text-slate-500">Sudah TTD dari akun unit {fmtTime(existing.signed_at)}</p>
+            </div>
+          ) : (
           <SignatureInput
             key={`unit-nurse-${unitSigKey}`}
             title="Tanda Tangan Perawat Unit"
@@ -1995,6 +2081,7 @@ export default function SerahTerima() {
             isEditable={true}
             name={unitNurseName}
           />
+          )}
         </div>
         <p className="text-[11px] text-slate-500">
           Jumlah {stage === 'pickup' ? 'kotor' : 'bersih'} ruangan ini ikut tersimpan saat menekan <b>Simpan &amp; TTD Ruangan Ini</b>.
@@ -2023,7 +2110,7 @@ export default function SerahTerima() {
     setSigningRoom(true);
     try {
       const token = localStorage.getItem('token');
-      const { data } = await axios.delete(`/api/ikm/transactions/${txId}/rooms/${selectedRoomId}/sign?stage=${stage}`, {
+      const { data } = await axios.delete(`${API}/transactions/${txId}/rooms/${selectedRoomId}/sign?stage=${stage}`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       if (data?.success) {
@@ -2078,8 +2165,43 @@ export default function SerahTerima() {
     };
   }, [hospitalId]);
 
+  // embedded: buka formulir yang tepat sekali saat dipasang
+  useEffect(() => {
+    // Tunggu daftar linen: pemuatan linen mengosongkan isian, jadi formulir dibuka sesudahnya
+    if (!embedded || !hospitalId || !linensLoaded || !booting) return undefined;
+    let cancelled = false;
+    (async () => {
+      try {
+        await handleOpenEdit({ id: openTxId });
+      } catch (err) {
+        console.error('Error membuka formulir hari ini:', err);
+      } finally {
+        if (!cancelled) setBooting(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [embedded, hospitalId, linensLoaded]);
+
+  // embedded: kembali ke daftar setelah formulir disimpan final / ditutup
+  const prevEditingRef = useRef(null);
+  useEffect(() => {
+    if (!embedded || booting) return;
+    const wasEditing = !!prevEditingRef.current;
+    prevEditingRef.current = editingTransaction;
+    if ((activeTab === 'history' && !editingTransaction) || (wasEditing && !editingTransaction)) onClose?.();
+  }, [embedded, booting, activeTab, editingTransaction]);
+
+  if (embedded && booting) {
+    return (
+      <div className="flex flex-col items-center justify-center gap-3 py-24 text-slate-500">
+        <RefreshCw className="h-6 w-6 animate-spin text-teal-600" />
+        <p className="text-xs font-semibold">Membuka formulir...</p>
+      </div>
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-slate-50 py-6 sm:py-10">
+    <div className={embedded ? 'space-y-6' : 'min-h-screen bg-slate-50 py-6 sm:py-10'}>
       <div className="mx-auto max-w-screen-2xl px-4 sm:px-6 lg:px-8 space-y-6">
 
         {/* Header Banner Card */}
@@ -2093,8 +2215,19 @@ export default function SerahTerima() {
             </p>
           </div>
 
+          {embedded && (
+            <button
+              type="button"
+              onClick={() => onClose?.()}
+              className="inline-flex h-10 items-center gap-2 self-start md:self-center rounded-xl border border-slate-200 bg-white px-4 text-xs font-bold text-slate-600 shadow-sm hover:bg-slate-50 cursor-pointer"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              Kembali ke Daftar
+            </button>
+          )}
+
           {/* Tab Selector System */}
-          <div className="flex bg-slate-100 p-1.5 rounded-xl shrink-0 h-fit self-start md:self-center border border-slate-200">
+          <div className={`${embedded ? 'hidden' : 'flex'} bg-slate-100 p-1.5 rounded-xl shrink-0 h-fit self-start md:self-center border border-slate-200`}>
             <button
               onClick={() => { setActiveTab('history'); setEditingTransaction(null); }}
               className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${activeTab === 'history' && !editingTransaction
@@ -2283,6 +2416,7 @@ export default function SerahTerima() {
                         <p className="text-[10px] text-slate-400 font-semibold tracking-wider uppercase leading-none truncate">
                           {tx.form_number}
                           {tx.komersil_form_number && <span className="ml-1.5 normal-case tracking-normal text-amber-600">· {tx.komersil_form_number}</span>}
+                          {tx.first_actor_role === 'rs' && <span title={tx.first_actor_name || ''} className="ml-1.5 normal-case tracking-normal text-violet-600">· Dibuka Tim Linen RS</span>}
                         </p>
                         <p className="text-sm font-semibold text-slate-800 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 truncate">
                           <span className="flex items-center gap-1">
@@ -2889,7 +3023,7 @@ export default function SerahTerima() {
                   Catat pengembalian laundry bersih untuk {hospitalName || 'Rumah Sakit'}.
                 </p>
                 {editingTransaction.transaction.komersil && (
-                  <a href="/valet/serah-terima-komersil" className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-amber-200/60 bg-amber-400/20 px-2.5 py-0.5 text-[11px] font-bold text-amber-50 hover:bg-amber-400/30">
+                  <a href={rsMode ? "/rs/serah-terima-komersil" : "/valet/serah-terima-komersil"} className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-amber-200/60 bg-amber-400/20 px-2.5 py-0.5 text-[11px] font-bold text-amber-50 hover:bg-amber-400/30">
                     Formulir komersil: {editingTransaction.transaction.komersil.form_number}
                   </a>
                 )}
@@ -3347,6 +3481,28 @@ export default function SerahTerima() {
                   {showAuditLogs && (
                     <div className="px-5 pb-5 border-t border-slate-150/70 pt-4 bg-white animate-[fadeIn_0.2s_ease-out] space-y-5 max-h-72 overflow-y-auto pr-2 divide-y divide-slate-100/70">
                       
+                      {/* Riwayat TTD per Unit */}
+                      {editingTransaction.audits.some(a => a.action === 'TTD_UNIT' || a.action === 'BATAL_TTD_UNIT') && (
+                        <div className="space-y-2 pt-3 first:pt-0">
+                          <h5 className="text-[10px] font-extrabold text-[#678083] uppercase tracking-wider block">
+                            TTD per Unit
+                          </h5>
+                          <div className="space-y-1.5 pl-1.5">
+                            {editingTransaction.audits
+                              .filter(a => a.action === 'TTD_UNIT' || a.action === 'BATAL_TTD_UNIT')
+                              .map(audit => (
+                                <div key={audit.id} className="text-xs font-semibold text-slate-600 flex items-start gap-1.5">
+                                  <span className="text-slate-400 font-bold shrink-0">{formatAuditTime(audit.created_at)}</span>
+                                  <span className="text-slate-400 font-bold shrink-0">•</span>
+                                  <span className="text-[#126776] font-bold shrink-0">{audit.full_name || audit.username}</span>
+                                  <span className="text-slate-400 font-bold shrink-0">•</span>
+                                  <span className="text-slate-700 font-medium">{roomSignAuditText(audit)}</span>
+                                </div>
+                              ))}
+                          </div>
+                        </div>
+                      )}
+
                       {/* Section 1: Pickup Linen Kotor */}
                       {editingTransaction.audits.some(a => a.action === 'CREATE' || a.action === 'PICKUP_KOTOR') && (
                         <div className="space-y-2 pt-3 first:pt-0">
@@ -3787,8 +3943,8 @@ export default function SerahTerima() {
       </div>
 
       {/* Modal formulir hari ini: Lanjutkan formulir induk atau Formulir Baru */}
-      {dayFormsModal.show && (
-        <div className="fixed inset-0 z-[9998] flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
+      {dayFormsModal.show && createPortal(
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center overscroll-contain bg-slate-950/60 backdrop-blur-sm p-4">
           <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-100 flex items-start gap-3">
               <div className="p-2 rounded-xl bg-[#126776]/10 text-[#126776] shrink-0"><FileText className="h-5 w-5" /></div>
@@ -3800,7 +3956,7 @@ export default function SerahTerima() {
                     : 'Satu hari satu formulir induk. Lanjutkan formulir yang ada agar semua ruangan terekap di satu formulir. Pilih Formulir Baru hanya untuk proses serah terima kedua atau linen express.'}
                 </p>
               </div>
-              <button type="button" onClick={() => setDayFormsModal(m => ({ ...m, show: false }))}
+              <button type="button" onClick={() => { const closeAll = embedded && dayFormsModal.mode === 'start'; setDayFormsModal(m => ({ ...m, show: false })); if (closeAll) onClose?.(); }}
                 className="text-slate-400 hover:text-slate-600 p-1 cursor-pointer"><X className="h-4 w-4" /></button>
             </div>
             <div className="p-4 space-y-2 max-h-[55vh] overflow-y-auto">
@@ -3809,6 +3965,9 @@ export default function SerahTerima() {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-xs font-bold text-slate-800">{f.form_number}</span>
+                      {f.first_actor_role === 'rs' && (
+                        <span title={f.first_actor_name || ''} className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-violet-50 text-violet-700 border border-violet-200">Dibuka Tim Linen RS</span>
+                      )}
                       {f.is_express === 1 && (
                         <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
                           <Zap className="h-3 w-3" /> Express
@@ -3820,7 +3979,7 @@ export default function SerahTerima() {
                         </span>
                       )}
                     </div>
-                    {f.can_continue && (
+                    {(f.can_continue || (embedded && dayFormsModal.mode === 'start' && f.status === 'PROSES')) && (
                       <button type="button" onClick={() => continueDayForm(f)}
                         className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-[#126776] to-[#1ea59e] text-white text-[11px] font-semibold cursor-pointer hover:opacity-90">
                         {dayFormsModal.mode === 'conflict' ? 'Gabungkan ke formulir ini' : 'Lanjutkan'}
@@ -3835,7 +3994,7 @@ export default function SerahTerima() {
               ))}
             </div>
             <div className="px-4 py-3 border-t border-slate-100 flex flex-wrap justify-end gap-2">
-              <button type="button" onClick={() => setDayFormsModal(m => ({ ...m, show: false }))}
+              <button type="button" onClick={() => { const closeAll = embedded && dayFormsModal.mode === 'start'; setDayFormsModal(m => ({ ...m, show: false })); if (closeAll) onClose?.(); }}
                 className="px-3.5 py-2 rounded-lg border border-slate-200 text-slate-600 text-xs font-semibold cursor-pointer hover:bg-slate-50">
                 Batal
               </button>
@@ -3845,7 +4004,8 @@ export default function SerahTerima() {
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Toast Notification */}
@@ -3882,36 +4042,12 @@ export default function SerahTerima() {
         confirmText={confirmConfig.confirmLabel}
       />
 
-      {/* Custom Alert Modal */}
-      {alertConfig.show && (
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-[fadeIn_0.2s_ease-out]">
-          <div className="bg-white rounded-3xl border border-slate-100 shadow-2xl max-w-md w-full p-6 space-y-6 transform animate-[scaleIn_0.2s_ease-out] relative">
-            <div className="flex items-center gap-3">
-              <div className="p-3 bg-rose-50 text-rose-600 rounded-2xl border border-rose-100/50">
-                <AlertTriangle className="h-6 w-6" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wider">{alertConfig.title}</h3>
-                <p className="text-slate-500 text-xs font-semibold mt-1">Sistem Waschen Alora</p>
-              </div>
-            </div>
-            
-            <p className="text-slate-600 text-sm font-semibold leading-relaxed">
-              {alertConfig.message}
-            </p>
-            
-            <div className="flex justify-end pt-2">
-              <button
-                type="button"
-                onClick={() => setAlertConfig({ show: false, title: 'Peringatan', message: '' })}
-                className="px-6 py-2.5 bg-gradient-to-r from-[#126776] to-[#1ea59e] hover:from-[#0e5562] hover:to-[#188b85] text-white rounded-xl text-xs font-semibold shadow-md shadow-[#126776]/10 active:scale-95 transition cursor-pointer"
-              >
-                Mengerti
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Peringatan: modal standar (portal ke body, z-index di atas semua) */}
+      <AlertDialog
+        message={alertConfig.show ? alertConfig.message : ''}
+        title={alertConfig.title}
+        onClose={() => setAlertConfig({ show: false, title: 'Peringatan', message: '' })}
+      />
     </div>
   );
 }

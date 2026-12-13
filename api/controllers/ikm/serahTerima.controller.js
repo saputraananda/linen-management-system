@@ -84,7 +84,8 @@ const listDayForms = async (conn, hospitalId, date) => {
             (SELECT COUNT(DISTINCT d.room_id) FROM tr_linen_transaction_detail d
               WHERE d.transaction_id = t.id AND d.qty_kotor > 0) AS rooms,
             (SELECT COALESCE(SUM(d.qty_kotor), 0) FROM tr_linen_transaction_detail d
-              WHERE d.transaction_id = t.id) AS total_kotor
+              WHERE d.transaction_id = t.id) AS total_kotor,
+            (SELECT a.full_name FROM tr_linen_transaction_audit a WHERE a.transaction_id = t.id ORDER BY a.id LIMIT 1) AS first_actor_name, (SELECT a.role FROM tr_linen_transaction_audit a WHERE a.transaction_id = t.id ORDER BY a.id LIMIT 1) AS first_actor_role
        FROM tr_linen_transaction t
       WHERE t.hospital_id = ? AND DATE(t.pickup_date) = DATE(?)
       ORDER BY t.id`, [hospitalId, date]);
@@ -112,7 +113,9 @@ const listDayForms = async (conn, hospitalId, date) => {
       total_kotor: Number(r.total_kotor) || 0,
       pickup_final: isPickupFinal(r),
       can_continue: r.status === 'PROSES' && !isPickupFinal(r),
-      valets: [...new Set(valetIds.map(v => names.get(v)).filter(Boolean))]
+      valets: [...new Set(valetIds.map(v => names.get(v)).filter(Boolean))],
+      first_actor_role: r.first_actor_role || null,
+      first_actor_name: r.first_actor_name || null
     };
   });
 };
@@ -199,7 +202,9 @@ export const getTransactions = async (req, res) => {
         (SELECT COALESCE(SUM(qty_kotor), 0) FROM tr_linen_transaction_detail d WHERE d.transaction_id = t.id) as total_qty_kotor,
         (SELECT COALESCE(SUM(qty_bersih), 0) FROM tr_linen_transaction_detail d WHERE d.transaction_id = t.id) as total_qty_bersih,
         (SELECT k.id FROM tr_komersil_linen_transaction k WHERE k.parent_transaction_id = t.id) as komersil_id,
-        (SELECT k.form_number FROM tr_komersil_linen_transaction k WHERE k.parent_transaction_id = t.id) as komersil_form_number`;
+        (SELECT k.form_number FROM tr_komersil_linen_transaction k WHERE k.parent_transaction_id = t.id) as komersil_form_number,
+        -- Pembuka formulir (Valet IKM / Tim Linen RS) dari baris audit pertama
+        (SELECT a.full_name FROM tr_linen_transaction_audit a WHERE a.transaction_id = t.id ORDER BY a.id LIMIT 1) AS first_actor_name, (SELECT a.role FROM tr_linen_transaction_audit a WHERE a.transaction_id = t.id ORDER BY a.id LIMIT 1) AS first_actor_role`;
     // Bagian FROM ... WHERE dipakai bersama oleh COUNT(*) dan query data
     let query = `
       FROM tr_linen_transaction t
@@ -733,7 +738,7 @@ export const createTransaction = async (req, res) => {
 
     // Log stok ruangan: perubahan Terpakai/Dirty akibat pengambilan kotor (selisih bersih saja)
     await logRoomStockChanges(connection, stockBefore, await snapshotRoomStock(connection, stockPairs), {
-      prefix: 'PICKUP', actor: `Valet ${actorName(req.user, 'IKM')} · ${formNumber}`
+      prefix: 'PICKUP', actor: `${req.user?.actorLabel || `Valet ${actorName(req.user, 'IKM')}`} · ${formNumber}`
     });
 
     // Capture created state for audit logging
@@ -1054,7 +1059,7 @@ export const updateTransactionDelivery = async (req, res) => {
 
     // Log stok ruangan: perubahan Terpakai/Dirty akibat koreksi jumlah kotor
     await logRoomStockChanges(connection, stockBefore, await snapshotRoomStock(connection, stockPairs), {
-      prefix: 'KOREKSI', actor: `${actorName(req.user, 'IKM')} · ${oldHeader.form_number}`
+      prefix: 'KOREKSI', actor: `${req.user?.actorLabel || actorName(req.user, 'IKM')} · ${oldHeader.form_number}`
     });
 
     // TTD per unit (pengiriman bersih) selama transaksi masih PROSES

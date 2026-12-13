@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
+import ModalPortal from '../../../components/ModalPortal';
 const axiosInstance = axios;
 
 
@@ -860,7 +861,7 @@ export default function RSDashboard() {
 
       {/* Details Modal */}
       {selectedLinenDetail && (
-        <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <ModalPortal><div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-[9999] overscroll-contain flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-5xl w-full shadow-2xl overflow-hidden border border-slate-100 flex flex-col max-h-[85vh] animate-[fadeIn_0.2s_ease-out]">
 
             {/* Modal Header */}
@@ -1089,7 +1090,7 @@ export default function RSDashboard() {
             </div>
 
           </div>
-        </div>
+        </div></ModalPortal>
       )}
 
       {/* Smart Terpakai Update Modal */}
@@ -1169,7 +1170,7 @@ export default function RSDashboard() {
         const isDirtyTarget = updateTarget === 'dirty';
 
         return (
-          <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <ModalPortal><div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-[9999] overscroll-contain flex items-center justify-center p-4">
             <div className="bg-white rounded-3xl max-w-md w-full shadow-2xl overflow-hidden border border-slate-100 flex flex-col animate-[fadeIn_0.2s_ease-out]">
 
               {/* Header */}
@@ -1349,7 +1350,7 @@ export default function RSDashboard() {
               </div>
 
             </div>
-          </div>
+          </div></ModalPortal>
         );
       })()}
 
@@ -1371,7 +1372,7 @@ export default function RSDashboard() {
         }
 
         return (
-          <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <ModalPortal><div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-[9999] overscroll-contain flex items-center justify-center p-4">
             <div className="bg-white rounded-3xl max-w-md w-full shadow-2xl overflow-hidden border border-slate-100 flex flex-col animate-[fadeIn_0.2s_ease-out]">
 
               {/* Header */}
@@ -1484,7 +1485,7 @@ export default function RSDashboard() {
               </div>
 
             </div>
-          </div>
+          </div></ModalPortal>
         );
       })()}
 
