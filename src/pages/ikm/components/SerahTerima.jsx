@@ -311,9 +311,10 @@ export default function SerahTerima({ rsMode = false, embedded = false, openTxId
   const [userPickupName, setUserPickupName] = useState(
     selfName()
   );
-  const [pickupDate, setPickupDate] = useState(
-    new Date(new Date().getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)
-  );
+  // Jam sekarang (lokal) untuk input datetime-local. Formulir baru selalu mulai dari jam sekarang, jangan
+  // mewarisi tanggal formulir yang terakhir dibuka (nomor formulir memakai tanggal pickup).
+  const nowLocalInput = () => new Date(new Date().getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  const [pickupDate, setPickupDate] = useState(nowLocalInput);
   const [notes, setNotes] = useState('');
   const [hospitalStaffPickup, setHospitalStaffPickup] = useState('');
   const [hospitalAssistantPickup, setHospitalAssistantPickup] = useState('');
@@ -1043,6 +1044,7 @@ export default function SerahTerima({ rsMode = false, embedded = false, openTxId
           return data.data.transactionId;
         } else {
           setTemporaryTxId(null);
+          setPickupDate(nowLocalInput());
           setPickupRoomSign(null);
           setPickupBaseline({});
           setUserPickup(selfEmployeeId());
@@ -2246,6 +2248,7 @@ export default function SerahTerima({ rsMode = false, embedded = false, openTxId
                 setPickupRoomSign(null);
                 setPickupBaseline({});
                 setForceNewForm(false);
+                setPickupDate(nowLocalInput());
                 checkDayForms();
                 setSavedRooms([]);
                 setNotes('');
