@@ -1572,7 +1572,7 @@ export default function SerahTerima({ rsMode = false, embedded = false, openTxId
 
   const showKgExpressFields = showKgFields || showExpressField;
 
-  // Kg ditagihkan = kg valet + kg perjanjian RS; kosong selama kg valet belum diisi
+  // Kg ditagihkan = kg valet, minimal sebesar kg minimum RS; kosong selama kg valet belum diisi
   const kgAgreementValue = (() => {
     const raw = editingTransaction?.transaction?.kg_agreement ?? kgAgreement;
     const n = raw === '' || raw == null ? NaN : Number(raw);
@@ -1580,13 +1580,13 @@ export default function SerahTerima({ rsMode = false, embedded = false, openTxId
   })();
   const kgTotalPreview = (() => {
     const n = totalKgValet === '' || totalKgValet == null ? NaN : Number(totalKgValet);
-    return Number.isFinite(n) ? n + (kgAgreementValue ?? 0) : null;
+    return Number.isFinite(n) ? Math.max(n, kgAgreementValue ?? 0) : null;
   })();
   const formatKg = (n) => `${Number(n).toLocaleString('id-ID', { maximumFractionDigits: 2 })} Kg`;
   const kgSummary = (
     <div className="grid grid-cols-2 gap-2 pt-1">
       <div className="px-3 py-2 rounded-lg bg-white border border-slate-200">
-        <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Kg Perjanjian</p>
+        <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Kg Minimum</p>
         <p className="text-xs font-semibold text-slate-700">{kgAgreementValue != null ? formatKg(kgAgreementValue) : 'Tidak ada'}</p>
       </div>
       <div className="px-3 py-2 rounded-lg bg-white border border-[#126776]/20">

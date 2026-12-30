@@ -72,7 +72,7 @@ export default function exportSuratJalanKurangKirim(delivery, details) {
       <p style="margin: 0; display: flex; align-items: center;"><span style="width: 140px; font-weight: 700; color: #94a3b8;">Total Kg:</span> <span style="color: #0f172a; font-weight: 700;">${hasKg ? fmt(delivery.total_kg_valet) : '—'}</span></p>
       <p style="margin: 0; display: flex; align-items: center;"><span style="width: 140px; font-weight: 700; color: #94a3b8;">Express:</span> <span style="color: #0f172a; font-weight: 700;">${hasExpress ? 'Ya' : 'Tidak'}</span></p>
       ${hasAgreement ? `
-      <p style="margin: 0; display: flex; align-items: center;"><span style="width: 140px; font-weight: 700; color: #94a3b8;">Kg Perjanjian:</span> <span style="color: #0f172a; font-weight: 700;">${fmt(delivery.kg_agreement)}</span></p>
+      <p style="margin: 0; display: flex; align-items: center;"><span style="width: 140px; font-weight: 700; color: #94a3b8;">Kg Minimum:</span> <span style="color: #0f172a; font-weight: 700;">${fmt(delivery.kg_agreement)}</span></p>
       <p style="margin: 0; display: flex; align-items: center;"><span style="width: 140px; font-weight: 700; color: #94a3b8;">Total Kg Ditagihkan:</span> <span style="color: #0f172a; font-weight: 700;">${delivery.kg_total != null ? fmt(delivery.kg_total) : '—'}</span></p>
       ` : ''}
     `;

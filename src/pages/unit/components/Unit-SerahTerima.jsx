@@ -1148,7 +1148,7 @@ export default function UnitSerahTerima() {
                                                         {Number(editingTransaction.transaction.billing_by_kg) === 1 && (
                                                             <>
                                                                 <div className="p-2 bg-white rounded-lg border border-slate-200">
-                                                                    <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Kg Perjanjian</p>
+                                                                    <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Kg Minimum</p>
                                                                     <p className="font-bold text-slate-800 mt-0.5">
                                                                         {editingTransaction.transaction.kg_agreement != null
                                                                             ? `${Number(editingTransaction.transaction.kg_agreement).toLocaleString('id-ID', { maximumFractionDigits: 2 })} Kg`

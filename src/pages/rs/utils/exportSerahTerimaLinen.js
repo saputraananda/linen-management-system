@@ -185,7 +185,7 @@ export default async function exportSerahTerimaLinen(transaction, details, roomS
     }
     if (transaction.kg_agreement != null) {
       const fmt = (v) => Number(v).toLocaleString('id-ID', { maximumFractionDigits: 2 });
-      kgExpressParts.push(`Kg Perjanjian: ${fmt(transaction.kg_agreement)}`);
+      kgExpressParts.push(`Kg Minimum: ${fmt(transaction.kg_agreement)}`);
       kgExpressParts.push(`Total Kg Ditagihkan: ${transaction.kg_total != null ? fmt(transaction.kg_total) : '—'}`);
     }
     dateCell.value = `${formNum ? formNum + '  |  ' : ''}Tanggal: ${formattedPickupDate}${kgExpressParts.length ? '  |  ' + kgExpressParts.join('  |  ') : ''}`;
