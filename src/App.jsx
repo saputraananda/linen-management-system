@@ -20,6 +20,7 @@ import UnitComplaintLinen from './pages/unit/components/Unit-ComplaintLinen.jsx'
 import UnitSerahTerima from './pages/unit/components/Unit-SerahTerima.jsx';
 import UnitSerahTerimaKomersil from './pages/unit/components/Unit-SerahTerimaKomersil.jsx';
 import RSProfile from './pages/rs/components/RS-Profile.jsx';
+import RSMasterLinen from './pages/rs/components/RS-MasterLinenRS.jsx';
 import UnitProfile from './pages/unit/components/Unit-Profile.jsx';
 import { ProtectedRoute, GuestRoute } from './components/RouteGuards.jsx';
 import UnitPage from './pages/unit/index.jsx';
@@ -60,6 +61,7 @@ function App() {
             <Route path="serah-terima-komersil/:txId" element={<RSSerahTerimaKomersil />} />
             <Route path="bast-linen-sewa" element={<RSBastLinenSewa />} />
             <Route path="master-user-unit" element={<RSProfile />} />
+            <Route path="master-linen" element={<RSMasterLinen />} />
             <Route path="complaint" element={<RSComplaintLinen />} />
             {/* <Route path="kurang-kirim-komersil" element={<RSKurangKirimKomersil />} /> */}
           </Route>

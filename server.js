@@ -21,6 +21,7 @@ import rsFormSerahTerimaRoutes from './api/routes/rs/rs-formSerahTerima.routes.j
 import rsBastLinenSewaRoutes from './api/routes/rs/rs-bastLinenSewa.routes.js';
 import unitDashboardRoutes from './api/routes/unit/unit.dashboard.routes.js';
 import rsProfileRoutes from './api/routes/rs/rs-profile.routes.js';
+import rsMasterLinenRoutes from './api/routes/rs/rs-masterLinen.routes.js';
 import unitProfileRoutes from './api/routes/unit/unit-profile.routes.js';
 import ikmComplaintRoutes from './api/routes/ikm/complaintLinen.routes.js';
 import rsComplaintRoutes from './api/routes/rs/rs-complaintLinen.routes.js';
@@ -118,6 +119,7 @@ app.use('/api/rs', rsSerahTerimaKomersilRoutes);
 app.use('/api/rs/form', rsFormSerahTerimaRoutes);
 app.use('/api/rs', rsBastLinenSewaRoutes);
 app.use('/api/rs', rsProfileRoutes);
+app.use('/api/rs', rsMasterLinenRoutes);
 app.use('/api/rs', rsComplaintRoutes);
 app.use('/api/unit', unitDashboardRoutes);
 app.use('/api/unit', unitProfileRoutes);

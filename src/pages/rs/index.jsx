@@ -1,4 +1,4 @@
-import { HeartPulse, FileText, ScrollText, Users, MessageSquareWarning } from 'lucide-react';
+import { HeartPulse, FileText, ScrollText, Users, Shirt, MessageSquareWarning } from 'lucide-react';
 import PageLayout from '../../components/PageLayout';
 
 const MENU_ITEMS = [
@@ -6,6 +6,7 @@ const MENU_ITEMS = [
     category: "Master",
     items: [
       { to: "/rs/master-user-unit", icon: Users, label: "Master User Unit", description: "Akun perawat per ruangan", end: false },
+      { to: "/rs/master-linen", icon: Shirt, label: "Master Linen", description: "Daftar & request linen", end: false },
     ]
   },
   {
